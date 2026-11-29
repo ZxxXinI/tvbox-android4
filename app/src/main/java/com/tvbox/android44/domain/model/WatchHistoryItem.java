@@ -7,6 +7,7 @@ public class WatchHistoryItem implements java.io.Serializable {
     public String apiLineId;
     public String apiLineName;
     public String movieName;
+    public String movieYear;
     public String posterUrl;
     public String typeName;
     public String remarks;
@@ -25,7 +26,8 @@ public class WatchHistoryItem implements java.io.Serializable {
 
     public WatchHistoryItem(WatchHistoryItem other) {
         movieId = other.movieId; apiLineId = other.apiLineId; apiLineName = other.apiLineName;
-        movieName = other.movieName; posterUrl = other.posterUrl; typeName = other.typeName;
+        movieName = other.movieName; movieYear = other.movieYear;
+        posterUrl = other.posterUrl; typeName = other.typeName;
         remarks = other.remarks; lineIndex = other.lineIndex; lineId = other.lineId;
         lineName = other.lineName; episodeIndex = other.episodeIndex;
         episodeTitle = other.episodeTitle; episodeUrl = other.episodeUrl;

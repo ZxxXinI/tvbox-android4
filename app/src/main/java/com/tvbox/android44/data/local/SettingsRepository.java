@@ -8,6 +8,7 @@ import com.google.gson.reflect.TypeToken;
 import com.tvbox.android44.BuildConfig;
 import com.tvbox.android44.domain.model.AiProvider;
 import com.tvbox.android44.domain.model.ApiLine;
+import com.tvbox.android44.data.repository.VideoSourceCatalogRepository;
 
 import java.lang.reflect.Type;
 import java.util.ArrayList;
@@ -47,27 +48,39 @@ public class SettingsRepository {
 
     private static final String PREFS = "settings";
     private static final String KEY_CURRENT_API = "current_api_id";
+    private static final String KEY_HOME_SOURCE_PROMPT_HANDLED = "home_source_prompt_handled";
     private static final String KEY_CUSTOM_APIS = "custom_apis";
     private static final String KEY_THEME = "theme";
     private static final String KEY_FONT = "font";
     private static final String KEY_AI_PROVIDER = "ai_provider";
+    private static final String KEY_CUSTOM_AI_BASE = "ai_custom_base";
     private static final String KEY_AI_MODEL = "ai_model";
     private static final String KEY_AI_KEY = "ai_key";
     private static final String KEY_AI_MIGRATED = "ai_profiles_migrated";
     private static final String MODEL_PREFIX = "ai_profile_model_";
     private static final String KEY_PREFIX = "ai_profile_key_";
     private static final String KEY_AUTO_LINE = "auto_line_switch";
+    private static final String KEY_PICTURE_MODE = "picture_mode";
+    private static final String KEY_INTRO_DEFAULT = "intro_skip_seconds";
+    private static final String INTRO_OVERRIDE_PREFIX = "intro_skip_";
+    public static final int MAX_INTRO_SKIP_SECONDS = 600;
     private static final String KEY_CHECK_UPDATE = "check_update_on_start";
     private static final String KEY_IPTV_URL = "iptv_url";
     private static final String KEY_PLATFORM_URL = "platform_live_url";
 
     private final SharedPreferences prefs;
+    private final VideoSourceCatalogRepository catalog;
     private final Gson gson = new Gson();
     private final Type apiListType = new TypeToken<List<ApiLine>>() {
     }.getType();
 
     public SettingsRepository(Context context) {
+        this(context, null);
+    }
+
+    public SettingsRepository(Context context, VideoSourceCatalogRepository catalog) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        this.catalog = catalog;
         migrateAiProfile();
     }
 
@@ -86,7 +99,7 @@ public class SettingsRepository {
 
     /** 全部可用来源：内置在前 + 自定义在后。 */
     public List<ApiLine> allApis() {
-        List<ApiLine> all = BuiltInSources.all();
+        List<ApiLine> all = catalog == null ? BuiltInSources.all() : new ArrayList<>(catalog.defaults());
         all.addAll(customApis());
         return all;
     }
@@ -106,12 +119,25 @@ public class SettingsRepository {
     /** 当前主来源；未知 ID 回退第一个内置来源。 */
     public ApiLine currentApi() {
         String id = prefs.getString(KEY_CURRENT_API, "liangzi");
-        for (ApiLine l : allApis()) {
+        List<ApiLine> sources = allApis();
+        for (ApiLine l : sources) {
             if (l.id.equals(id)) {
                 return l;
             }
         }
-        return BuiltInSources.all().get(0);
+        return sources.get(0);
+    }
+
+    public boolean isPreferredApi(String id) {
+        return id.equals(prefs.getString(KEY_CURRENT_API, "liangzi"));
+    }
+
+    public boolean isHomeSourcePromptHandled() {
+        return prefs.getBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, false);
+    }
+
+    public void markHomeSourcePromptHandled() {
+        prefs.edit().putBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, true).apply();
     }
 
     public void setCurrentApi(String id) {
@@ -143,9 +169,6 @@ public class SettingsRepository {
             }
         }
         prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(next)).apply();
-        if (currentApi().id.equals(id)) {
-            setCurrentApi("liangzi");
-        }
     }
 
     /** URL 规范化：trim、补全末尾 /、限制 http/https。 */
@@ -191,19 +214,60 @@ public class SettingsRepository {
         prefs.edit().putString(KEY_FONT, f).apply();
     }
 
+    public int pictureMode() {
+        return Math.max(0, Math.min(2, prefs.getInt(KEY_PICTURE_MODE, 0)));
+    }
+
+    public void setPictureMode(int mode) {
+        if (mode >= 0 && mode <= 2) prefs.edit().putInt(KEY_PICTURE_MODE, mode).apply();
+    }
+
+    public int defaultIntroSeconds() {
+        return boundedIntroSeconds(prefs.getInt(KEY_INTRO_DEFAULT, 0));
+    }
+
+    public void setDefaultIntroSeconds(int seconds) {
+        prefs.edit().putInt(KEY_INTRO_DEFAULT, boundedIntroSeconds(seconds)).apply();
+    }
+
+    public int introSeconds(String apiId, String movieId) {
+        if (apiId == null || movieId == null) return defaultIntroSeconds();
+        return boundedIntroSeconds(prefs.getInt(introOverrideKey(apiId, movieId), defaultIntroSeconds()));
+    }
+
+    public void setIntroSeconds(String apiId, String movieId, int seconds) {
+        if (apiId != null && movieId != null) {
+            prefs.edit().putInt(introOverrideKey(apiId, movieId), boundedIntroSeconds(seconds)).apply();
+        }
+    }
+
+    private static String introOverrideKey(String apiId, String movieId) {
+        return INTRO_OVERRIDE_PREFIX + apiId.length() + ":" + apiId + movieId;
+    }
+
+    private static int boundedIntroSeconds(int seconds) {
+        return Math.max(0, Math.min(MAX_INTRO_SKIP_SECONDS, seconds));
+    }
+
     // ===== AI =====
 
     public synchronized String aiProviderId() {
         String id = prefs.getString(KEY_AI_PROVIDER, "");
-        return findAiProvider(id) == null ? "" : id;
+        return (AiProvider.CUSTOM_ID.equals(id) ? customAiProvider() : findAiProvider(id)) == null ? "" : id;
     }
 
     public synchronized void setAiProvider(String id) {
-        prefs.edit().putString(KEY_AI_PROVIDER, findAiProvider(id) == null ? "" : id).apply();
+        AiProvider selected = AiProvider.CUSTOM_ID.equals(id) ? customAiProvider() : findAiProvider(id);
+        prefs.edit().putString(KEY_AI_PROVIDER, selected == null ? "" : id).apply();
     }
 
     public synchronized AiProvider aiProvider() {
-        return findAiProvider(aiProviderId());
+        String id = aiProviderId();
+        return AiProvider.CUSTOM_ID.equals(id) ? customAiProvider() : findAiProvider(id);
+    }
+
+    public synchronized AiProvider customAiProvider() {
+        return AiProvider.custom(prefs.getString(KEY_CUSTOM_AI_BASE, ""));
     }
 
     public synchronized String aiModel() {
@@ -226,9 +290,17 @@ public class SettingsRepository {
 
     /** Save the complete configuration once; a model-list request never invokes this. */
     public synchronized boolean saveAiConfiguration(String id, String model, String key) {
-        if (findAiProvider(id) == null || model == null || model.trim().isEmpty()
+        return saveAiConfiguration(id, "", model, key);
+    }
+
+    public synchronized boolean saveAiConfiguration(String id, String address, String model, String key) {
+        boolean custom = AiProvider.CUSTOM_ID.equals(id);
+        AiProvider provider = custom ? AiProvider.custom(address) : findAiProvider(id);
+        if (provider == null || model == null || model.trim().isEmpty()
                 || !AiProvider.validApiKey(key)) return false;
-        return prefs.edit().putString(KEY_AI_PROVIDER, id)
+        SharedPreferences.Editor edit = prefs.edit();
+        if (custom) edit.putString(KEY_CUSTOM_AI_BASE, provider.apiBase);
+        return edit.putString(KEY_AI_PROVIDER, id)
                 .putString(MODEL_PREFIX + id, model.trim())
                 .putString(KEY_PREFIX + id, key.trim()).commit();
     }
@@ -239,6 +311,10 @@ public class SettingsRepository {
         public final String key;
         AiConfiguration(AiProvider provider, String model, String key) {
             this.provider = provider; this.model = model; this.key = key;
+        }
+
+        public boolean isReady() {
+            return provider != null && model != null && !model.trim().isEmpty() && AiProvider.validApiKey(key);
         }
     }
 

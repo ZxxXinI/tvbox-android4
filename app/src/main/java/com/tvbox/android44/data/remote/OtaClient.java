@@ -33,19 +33,30 @@ public class OtaClient {
         File tmp = File.createTempFile("update-", ".apk.tmp", dir);
         try {
             if (scope != null && scope.isCancelled()) throw new InterruptedIOException();
-            String sha = downloadApk(update.apkUrl, tmp, progress, scope);
+            try {
+                downloadAndCheck(update.apkUrl, update, tmp, progress, scope);
+            } catch (IOException error) {
+                if ((scope != null && scope.isCancelled()) || update.apkFallbackUrl == null
+                        || update.apkFallbackUrl.equals(update.apkUrl)) throw error;
+                downloadAndCheck(update.apkFallbackUrl, update, tmp, progress, scope);
+            }
             if (scope != null && scope.isCancelled()) throw new InterruptedIOException();
-            if (update.apkSize > 0 && tmp.length() != update.apkSize) {
-                throw new VerificationException("安装包大小校验失败，已取消安装");
-            }
-            if (!sha.equalsIgnoreCase(update.apkSha256)) {
-                throw new VerificationException("SHA-256 校验失败，已取消安装");
-            }
             File destination = new File(dir, "update-" + update.versionCode + ".apk");
             if (!tmp.renameTo(destination)) throw new IOException("保存安装包失败");
             return destination;
         } finally {
             if (tmp.exists()) tmp.delete();
+        }
+    }
+
+    private void downloadAndCheck(String url, AppUpdate update, File tmp, DownloadProgress progress,
+                                  CancelScope scope) throws IOException {
+        String sha = downloadApk(url, tmp, progress, scope);
+        if (update.apkSize > 0 && tmp.length() != update.apkSize) {
+            throw new VerificationException("安装包大小校验失败，已取消安装");
+        }
+        if (!sha.equalsIgnoreCase(update.apkSha256)) {
+            throw new VerificationException("SHA-256 校验失败，已取消安装");
         }
     }
 

@@ -8,6 +8,7 @@ public class AppUpdate {
     public int versionCode;
     public String versionName;
     public String apkUrl;
+    public String apkFallbackUrl;
     public String apkSha256;
     public long apkSize;
     public boolean force;

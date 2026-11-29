@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.app.Application;
 import android.graphics.Rect;
 import android.os.Looper;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
 import android.view.View;
 import android.view.MotionEvent;
 import android.widget.HorizontalScrollView;
@@ -40,8 +43,7 @@ public class PlayerControllerViewTest {
                     public void onPrevEpisode() { clicks++; }
                     public void onNextEpisode() { clicks++; }
                     public void onCycleSpeed() { clicks++; }
-                    public void onChangeLine() { clicks++; }
-                    public void onExit() { clicks++; }
+                    public void onOpenSettings() { clicks++; }
                     public void onSeekTo(int progress) { clicks++; }
                 });
         controller.show(); controller.focusPlayToggle(); layout(480);
@@ -60,7 +62,7 @@ public class PlayerControllerViewTest {
 
     @Test public void narrowLargeTextActionsScrollCompletelyIntoView() {
         int[] ids = {R.id.player_prev, R.id.player_toggle, R.id.player_next, R.id.player_speed,
-                R.id.player_change_line, R.id.player_exit};
+                R.id.player_settings};
         for (int id : ids) {
             TextView action = activity.findViewById(id);
             action.setTextSize(28);
@@ -93,7 +95,7 @@ public class PlayerControllerViewTest {
 
     @Test public void touchButtonsStillActivateWithOneTap() {
         int[] ids = {R.id.player_prev, R.id.player_toggle, R.id.player_next, R.id.player_speed,
-                R.id.player_change_line, R.id.player_exit};
+                R.id.player_settings};
         for (int i = 0; i < ids.length; i++) {
             View action = activity.findViewById(ids[i]);
             assertFalse(action.isFocusableInTouchMode());
@@ -104,6 +106,25 @@ public class PlayerControllerViewTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals("single tap did not activate the button", i + 1, clicks);
         }
+    }
+
+    @Test public void changingSpeedKeepsTheSameShortcutStyleAsEpisodeKeys() {
+        TextView speed = activity.findViewById(R.id.player_speed);
+        TextView previous = activity.findViewById(R.id.player_prev);
+        assertEquals("1.00x 菜单", speed.getText().toString());
+        controller.setSpeedLabel(1.25f);
+        assertEquals("1.25x 菜单", speed.getText().toString());
+        assertEquals("设置", ((TextView) activity.findViewById(R.id.player_settings)).getText().toString());
+
+        Spanned rate = (Spanned) speed.getText();
+        Spanned episode = (Spanned) previous.getText();
+        RelativeSizeSpan rateSize = rate.getSpans(0, rate.length(), RelativeSizeSpan.class)[0];
+        RelativeSizeSpan episodeSize = episode.getSpans(0, episode.length(), RelativeSizeSpan.class)[0];
+        assertEquals(episodeSize.getSizeChange(), rateSize.getSizeChange(), 0.001f);
+        assertEquals(rate.toString().indexOf("菜单"), rate.getSpanStart(rateSize));
+        ForegroundColorSpan rateColor = rate.getSpans(0, rate.length(), ForegroundColorSpan.class)[0];
+        ForegroundColorSpan episodeColor = episode.getSpans(0, episode.length(), ForegroundColorSpan.class)[0];
+        assertEquals(episodeColor.getForegroundColor(), rateColor.getForegroundColor());
     }
 
     @Test public void interactionRefreshesAutoHideAndPausedControlsStayVisible() {

@@ -29,9 +29,10 @@ public final class EpisodeGridLayoutManager extends GridLayoutManager {
                 textWidth = Math.max(textWidth, Math.min(160 * density,
                         label.getPaint().measureText(episodes.titleAt(i))));
             }
-            int minimum = (int) Math.ceil(Math.max(80 * density,
+            int minimum = (int) Math.ceil(Math.max(61 * density,
                     textWidth + label.getPaddingLeft() + label.getPaddingRight() + 12 * density));
-            int columns = Math.max(1, Math.min(6, width / minimum));
+            int maxColumns = width >= 710 * density ? 8 : 5;
+            int columns = Math.max(1, Math.min(maxColumns, width / minimum));
             if (getSpanCount() != columns) setSpanCount(columns);
         }
         super.onLayoutChildren(recycler, state);

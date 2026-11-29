@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.FocusScaler;
@@ -53,7 +54,10 @@ public class HistoryFragment extends Fragment implements HistoryStore.Listener, 
         state = root.findViewById(R.id.history_state);
         grid = root.findViewById(R.id.history_grid);
         grid.setLayoutManager(new GridLayoutManager(getActivity(),
-                AppConstants.GRID_COLUMNS_LARGE));
+                getResources().getConfiguration().screenWidthDp >= 560 ? 2 : 1));
+        TextView back = root.findViewById(R.id.history_back_home);
+        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
+        back.setOnClickListener(view -> requireActivity().onBackPressed());
         grid.addItemDecoration(new GridSpacingDecoration(
                 (int) (getResources().getDisplayMetrics().density * 10)));
         adapter = new HistoryAdapter(new HistoryAdapter.OnHistoryClick() {
@@ -125,6 +129,8 @@ public class HistoryFragment extends Fragment implements HistoryStore.Listener, 
     }
 
     private void render(List<WatchHistoryItem> valid) {
+        TextView count = requireView().findViewById(R.id.history_count);
+        count.setText(getString(R.string.tv_history_count, valid.size(), AppConstants.HISTORY_MAX));
         if (valid.isEmpty()) {
             adapter.setItems(valid);
             state.showEmpty("暂无观看历史，看过的影片会出现在这里");
@@ -194,17 +200,26 @@ public class HistoryFragment extends Fragment implements HistoryStore.Listener, 
         public void onBindViewHolder(@NonNull final Holder holder, int position) {
             final WatchHistoryItem h = items.get(position);
             holder.title.setText(h.movieName);
-            holder.episode.setText("第" + (h.episodeIndex + 1) + "集 · "
-                    + (h.lineName == null || h.lineName.isEmpty() ? "" : h.lineName + " · ")
-                    + "看到" + percent(h) + "%");
+            android.content.Context context = holder.itemView.getContext();
+            String progress = TvUi.watchProgress(context, h);
+            String date = h.updatedAt > 0 ? " · " + android.text.format.DateUtils.formatDateTime(context,
+                    h.updatedAt, android.text.format.DateUtils.FORMAT_SHOW_DATE
+                            | android.text.format.DateUtils.FORMAT_SHOW_TIME
+                            | android.text.format.DateUtils.FORMAT_NUMERIC_DATE
+                            | android.text.format.DateUtils.FORMAT_NO_YEAR) : "";
+            holder.episode.setText(context.getString(R.string.home_continue_episode, h.episodeIndex + 1)
+                    + " · " + progress + date);
             holder.progress.setProgress(h.progressPercent());
             if (h.posterUrl != null && !h.posterUrl.isEmpty()) {
                 Glide.with(holder.poster.getContext())
                         .load(h.posterUrl)
-                        .centerCrop()
+                        .transform(new com.bumptech.glide.load.resource.bitmap.CenterCrop(),
+                                new com.bumptech.glide.load.resource.bitmap.RoundedCorners(Math.max(1,
+                                        Math.round(7 * context.getResources().getDisplayMetrics().density))))
                         .placeholder(R.drawable.poster_placeholder)
                         .into(holder.poster);
             } else {
+                Glide.with(holder.poster.getContext()).clear(holder.poster);
                 holder.poster.setImageResource(R.drawable.poster_placeholder);
             }
             holder.itemView.setOnClickListener(new View.OnClickListener() {
@@ -215,17 +230,13 @@ public class HistoryFragment extends Fragment implements HistoryStore.Listener, 
             });
         }
 
-        private static String percent(WatchHistoryItem h) {
-            return String.valueOf(Math.max(0, h.progressPercent()));
-        }
-
         @Override
         public int getItemCount() {
             return items.size();
         }
 
         static final class Holder extends RecyclerView.ViewHolder {
-            final com.tvbox.android44.common.ui.AspectImageView poster;
+            final android.widget.ImageView poster;
             final ProgressBar progress;
             final TextView title;
             final TextView episode;

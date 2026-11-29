@@ -1,23 +1,25 @@
 package com.tvbox.android44.data.remote;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonIOException;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.stream.JsonReader;
-import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.data.remote.dto.VodResponseDto;
+import com.tvbox.android44.domain.model.ApiLine;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.StringReader;
 import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
+import java.net.SocketTimeoutException;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 
+import okhttp3.HttpUrl;
 import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 
 /**
  * MacCMS V10 JSON VOD 客户端（统一 GET；参数必须 URL encode）。
@@ -39,63 +41,80 @@ public class MacCmsClient {
     /**
      * 执行一次 MacCMS 查询。
      *
-     * @param baseUrl   以 / 结尾
+     * @param source    带有顺序地址列表的数据源
      * @param wd        搜索词（可空）
      * @param typeId    分类（可空）
      * @param ids       详情 id（可空，优先）
      * @param hours     最近更新小时（<=0 忽略）
      * @param timeoutMs 整体超时
      */
-    public VodResponseDto query(String baseUrl, @Nullable String wd, @Nullable String typeId,
+    public VodResponseDto query(ApiLine source, @Nullable String wd, @Nullable String typeId,
                                 @Nullable String ids, int hours, long timeoutMs,
                                 @Nullable CancelScope scope) throws IOException {
-        StringBuilder url = new StringBuilder(baseUrl);
-        url.append("?ac=detail");
+        return request(source, "detail", 1, typeId, wd, ids, hours, timeoutMs, scope);
+    }
+
+    public VodResponseDto queryPage(ApiLine source, int page, @Nullable String typeId,
+                                    long timeoutMs, @Nullable CancelScope scope) throws IOException {
+        return request(source, "detail", page, typeId, null, null, 0, timeoutMs, scope);
+    }
+
+    public VodResponseDto listCategories(ApiLine source, long timeoutMs,
+                                         @Nullable CancelScope scope) throws IOException {
+        return request(source, "list", 1, null, null, null, 0, timeoutMs, scope);
+    }
+
+    private VodResponseDto request(ApiLine source, String action, int page, @Nullable String typeId,
+                                   @Nullable String wd, @Nullable String ids, int hours, long timeoutMs,
+                                   @Nullable CancelScope scope) throws IOException {
+        List<String> addresses = source.addresses();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        IOException failure = new SocketTimeoutException("source timeout");
+        for (int i = 0; i < addresses.size(); i++) {
+            if ((scope != null && scope.isCancelled()) || Thread.currentThread().isInterrupted()) {
+                throw new InterruptedIOException("Cancelled");
+            }
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) throw failure;
+            // Reserve a share of the deadline for each still-untried address.
+            long budget = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remaining / (addresses.size() - i)));
+            HttpUrl base = addresses.get(i) == null ? null : HttpUrl.parse(addresses.get(i));
+            if (base == null) {
+                failure = new IOException("Invalid source address");
+                continue;
+            }
+            Request request = buildRequest(base, action, page, typeId, wd, ids, hours);
+            try {
+                VodResponseDto dto = parseBody(SourceRequestGate.execute(request, budget, scope));
+                if ("list".equals(action) ? dto.classList == null || dto.classList.isEmpty()
+                        : dto.list == null || (ids != null && !ids.isEmpty() && dto.list.isEmpty())) {
+                    throw new MacCmsException(0, "response missing requested data");
+                }
+                return dto;
+            } catch (IOException error) {
+                failure = error;
+            }
+        }
+        throw failure;
+    }
+
+    private Request buildRequest(HttpUrl base, String action, int page, @Nullable String typeId,
+                                 @Nullable String wd, @Nullable String ids, int hours) {
+        HttpUrl.Builder url = base.newBuilder().setQueryParameter("ac", action)
+                .setQueryParameter("pg", String.valueOf(page)).fragment(null);
         if (ids != null && !ids.isEmpty()) {
-            url.append("&ids=").append(encode(ids));
+            url.setQueryParameter("ids", ids);
         }
         if (wd != null && !wd.trim().isEmpty()) {
-            url.append("&wd=").append(encode(wd.trim()));
+            url.setQueryParameter("wd", wd.trim());
         }
         if (typeId != null && !typeId.isEmpty()) {
-            url.append("&t=").append(encode(typeId));
+            url.setQueryParameter("t", typeId);
         }
         if (hours > 0) {
-            url.append("&h=").append(hours);
+            url.setQueryParameter("h", String.valueOf(hours));
         }
-        url.append("&pg=1");
-
-        Request request = new Request.Builder().url(url.toString()).get().build();
-        long startedAt = android.os.SystemClock.elapsedRealtime();
-        String body = SourceRequestGate.execute(request, timeoutMs, scope);
-        if (com.tvbox.android44.BuildConfig.DEBUG) {
-            // 诊断日志：仅路径形态、响应长度与耗时，不含查询参数与完整响应
-            android.util.Log.d("TVBOX_MACCMS", "query ids=" + (ids != null && !ids.isEmpty())
-                    + " wd=" + (wd != null && !wd.trim().isEmpty())
-                    + " len=" + (body == null ? -1 : body.length())
-                    + " cost=" + (android.os.SystemClock.elapsedRealtime() - startedAt) + "ms");
-        }
-        return parseBody(body);
-    }
-
-    public VodResponseDto queryPage(String baseUrl, int page, @Nullable String typeId,
-                                    long timeoutMs, @Nullable CancelScope scope) throws IOException {
-        StringBuilder url = new StringBuilder(baseUrl);
-        url.append("?ac=detail&pg=").append(page);
-        if (typeId != null && !typeId.isEmpty()) {
-            url.append("&t=").append(encode(typeId));
-        }
-        Request request = new Request.Builder().url(url.toString()).get().build();
-        String body = SourceRequestGate.execute(request, timeoutMs, scope);
-        return parseBody(body);
-    }
-
-    /** 分类表（MacCMS V10 规范：class 字段只在 ac=list 响应中保证存在）。 */
-    public VodResponseDto listCategories(String baseUrl, long timeoutMs,
-                                         @Nullable CancelScope scope) throws IOException {
-        Request request = new Request.Builder().url(baseUrl + "?ac=list&pg=1").get().build();
-        String body = SourceRequestGate.execute(request, timeoutMs, scope);
-        return parseBody(body);
+        return new Request.Builder().url(url.build()).get().build();
     }
 
     static VodResponseDto parseBody(String body) throws IOException {
@@ -130,11 +149,11 @@ public class MacCmsClient {
         }
     }
 
-    static String encode(String v) {
+    static String encode(String value) {
         try {
-            return URLEncoder.encode(v, "UTF-8");
-        } catch (UnsupportedEncodingException e) {
-            return v;
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (UnsupportedEncodingException error) {
+            throw new AssertionError(error);
         }
     }
 }

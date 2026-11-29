@@ -63,6 +63,25 @@ public class ConfigHttpModelsTest {
         assertTrue(savedBody.startsWith("HTTP/1.1 200")); assertEquals(1, saved.get());
         assertFalse(session.isRunning()); assertNull(session.token());
     }
+    @Test public void customEndpointIsValidatedForModelLookupAndSave() throws Exception {
+        start(ConfigHttpServer.Mode.AI, (provider, key, scope) -> {
+            assertEquals("https://example.com/v1", provider.apiBase);
+            assertEquals("custom-key", key);
+            queried.incrementAndGet();
+            return catalog();
+        });
+        String root = "/" + session.token();
+        assertTrue(request("POST", root + "/models",
+                "provider=custom&apiBase=https%3A%2F%2Fexample.com%2Fv1%3Fkey%3Dvalue&apiKey=custom-key")
+                .startsWith("HTTP/1.1 400"));
+        String fields = "provider=custom&apiBase=https%3A%2F%2Fexample.com%2Fv1%2Fmodels&apiKey=custom-key";
+        assertTrue(request("POST", root + "/models", fields).contains("fixture-model"));
+        assertEquals(1, queried.get());
+        assertEquals(0, saved.get());
+        assertTrue(request("POST", root, fields + "&model=fixture-model").startsWith("HTTP/1.1 200"));
+        assertEquals(1, saved.get());
+    }
+
     @Test public void authErrorsRemainRetryableAndDoNotSpendSessionFailureCount() throws Exception {
         start(ConfigHttpServer.Mode.AI, (provider, key, scope) ->
                 AiModelsClient.Catalog.error("API Key 无效或无权限"));

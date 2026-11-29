@@ -7,10 +7,11 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.common.AppConstants;
 
 /**
- * 点播播放器控制层：显示/自动隐藏（5 秒）、进度、倍速、上下集、换线、退出。
+ * 点播播放器控制层：显示/自动隐藏（5 秒）、进度、倍速、上下集和设置。
  */
 public class PlayerControllerView {
 
@@ -23,9 +24,7 @@ public class PlayerControllerView {
 
         void onCycleSpeed();
 
-        void onChangeLine();
-
-        void onExit();
+        void onOpenSettings();
 
         void onSeekTo(int progressPercent);
     }
@@ -33,11 +32,13 @@ public class PlayerControllerView {
     private final View root;
     private final TextView title;
     private final TextView sub;
+    private final TextView intro;
     private final TextView position;
     private final TextView duration;
     private final SeekBar seek;
     private final TextView toggle;
     private final TextView speed;
+    private final View settings;
     private final View[] actions;
     private View lastAction;
     private final Listener listener;
@@ -61,16 +62,21 @@ public class PlayerControllerView {
         this.listener = listener;
         title = rootView.findViewById(R.id.player_title);
         sub = rootView.findViewById(R.id.player_sub);
+        intro = rootView.findViewById(R.id.player_intro_status);
         position = rootView.findViewById(R.id.player_position);
         duration = rootView.findViewById(R.id.player_duration);
         seek = rootView.findViewById(R.id.player_seek);
         toggle = rootView.findViewById(R.id.player_toggle);
         speed = rootView.findViewById(R.id.player_speed);
-        View prev = rootView.findViewById(R.id.player_prev);
-        View next = rootView.findViewById(R.id.player_next);
-        View changeLine = rootView.findViewById(R.id.player_change_line);
-        View exit = rootView.findViewById(R.id.player_exit);
-        actions = new View[]{prev, toggle, next, speed, changeLine, exit};
+        TextView prev = rootView.findViewById(R.id.player_prev);
+        TextView next = rootView.findViewById(R.id.player_next);
+        settings = rootView.findViewById(R.id.player_settings);
+        TvUi.shortcut(prev, prev.getText(), "1");
+        TvUi.shortcut(next, next.getText(), "3");
+        TvUi.leadingIcon((TextView) settings, R.drawable.tv_ic_settings);
+        setPlayIntent(false);
+        setSpeedLabel(1.0f);
+        actions = new View[]{prev, toggle, next, speed, settings};
         lastAction = toggle;
         for (final View action : actions) {
             action.setOnFocusChangeListener(new View.OnFocusChangeListener() {
@@ -89,8 +95,7 @@ public class PlayerControllerView {
         toggle.setOnClickListener(v -> listener.onTogglePlay());
         next.setOnClickListener(v -> listener.onNextEpisode());
         speed.setOnClickListener(v -> listener.onCycleSpeed());
-        changeLine.setOnClickListener(v -> listener.onChangeLine());
-        exit.setOnClickListener(v -> listener.onExit());
+        settings.setOnClickListener(v -> listener.onOpenSettings());
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -113,9 +118,17 @@ public class PlayerControllerView {
         });
     }
 
+    public void focusSettings() {
+        focus(settings);
+    }
+
     public void setTitles(String mainTitle, String subTitle) {
         title.setText(mainTitle);
         sub.setText(subTitle == null ? "" : subTitle);
+    }
+
+    public void setIntroLabel(CharSequence value) {
+        intro.setText(value);
     }
 
     public void setLiveMode(boolean liveMode) {
@@ -130,11 +143,19 @@ public class PlayerControllerView {
     }
 
     public void setPlayIntent(boolean playWhenReady) {
-        toggle.setText(playWhenReady ? R.string.pause : R.string.play);
+        toggle.setContentDescription(toggle.getResources().getText(playWhenReady ? R.string.pause : R.string.play));
+        toggle.setCompoundDrawables(TvUi.icon(toggle.getContext(),
+                playWhenReady ? R.drawable.tv_ic_pause : R.drawable.tv_ic_play,
+                R.color.chip_selected_text, 20), null, null, null);
     }
 
     public void setSpeedLabel(float speedValue) {
-        speed.setText(liveMode ? "直播" : String.format(java.util.Locale.US, "倍速 %.2fx", speedValue));
+        if (liveMode) {
+            speed.setText("直播");
+        } else {
+            String label = String.format(java.util.Locale.US, "%.2fx", speedValue);
+            TvUi.shortcut(speed, label, speed.getResources().getText(R.string.player_menu_shortcut));
+        }
     }
 
     public void updateTime(long positionMs, long durationMs) {

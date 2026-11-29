@@ -45,6 +45,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apk', type=Path, required=True)
     parser.add_argument('--apk-url', required=True, help='Public HTTPS URL of these exact APK bytes')
+    parser.add_argument('--apk-fallback-url', help='Optional mirror HTTPS URL of the same APK bytes')
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--build-tools', type=Path, help='Android SDK build-tools directory')
     parser.add_argument('--changelog', action='append', default=[])
@@ -56,9 +57,12 @@ def main():
     parser.add_argument('--allow-certificate-change', action='store_true', help='Explicit signing migration; old installations cannot upgrade in place')
     args = parser.parse_args()
     apk = args.apk.resolve(strict=True)
-    url = urlparse(args.apk_url)
-    if url.scheme != 'https' or not url.hostname or url.username or url.password:
-        raise ValueError('apk-url 必须为不含凭据的 HTTPS 公共下载地址')
+    for name, value in [('apk-url', args.apk_url), ('apk-fallback-url', args.apk_fallback_url)]:
+        if value is None:
+            continue
+        url = urlparse(value)
+        if url.scheme != 'https' or not url.hostname or url.username is not None or url.password is not None:
+            raise ValueError(f'{name} 必须为不含凭据的 HTTPS 公共下载地址')
     tools_dir = args.build_tools
     if tools_dir is None:
         sdk = os.environ.get('ANDROID_SDK_ROOT') or os.environ.get('ANDROID_HOME')
@@ -95,6 +99,8 @@ def main():
     manifest = dict(versionCode=int(code), versionName=name, apkUrl=args.apk_url,
                     apkSha256=digest.hexdigest(), apkSize=apk.stat().st_size,
                     force=False, changelog=args.changelog)
+    if args.apk_fallback_url:
+        manifest['apkFallbackUrl'] = args.apk_fallback_url
     signing = 'legacy-debug-release' if args.allow_legacy_debug_upgrade else ('debug-validation-only' if debug else 'release')
     metadata = dict(applicationId=app_id, minSdk=current['minSdk'], targetSdk=current['targetSdk'], apkFile=apk.name,
                     signing=signing,

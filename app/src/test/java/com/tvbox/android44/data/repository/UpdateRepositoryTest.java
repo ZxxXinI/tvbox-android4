@@ -97,6 +97,45 @@ public class UpdateRepositoryTest {
         }
     }
 
+    @Test public void fetchesMirrorManifestWhenPrimaryIsUnavailable() throws Exception {
+        AppUpdate update = update();
+        String primary = server.url("/update.json").toString();
+        String mirror = server.url("/mirror/update.json").toString();
+        repo = new UpdateRepository(executor, context, new OtaClient(), primary, mirror);
+        server.enqueue(new MockResponse().setResponseCode(503));
+        server.enqueue(new MockResponse().setBody("{\"versionCode\":" + update.versionCode
+                + ",\"versionName\":\"mirror\",\"apkUrl\":\"" + update.apkUrl
+                + "\",\"apkFallbackUrl\":\"https://example.test/app-release.apk\""
+                + ",\"apkSha256\":\"" + update.apkSha256 + "\"}"));
+        CountDownLatch checked = new CountDownLatch(1);
+        AtomicReference<Result<AppUpdate>> result = new AtomicReference<>();
+        repo.check(value -> { result.set(value); checked.countDown(); });
+        AsyncTest.await(checked);
+        assertTrue(result.get().isSuccess());
+        assertEquals("https://example.test/app-release.apk", result.get().data().apkFallbackUrl);
+        assertEquals("/update.json", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+        assertEquals("/mirror/update.json", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+    }
+
+    @Test public void verifiesMirrorApkWhenPrimaryDoesNotMatch() throws Exception {
+        AppUpdate update = update();
+        update.apkFallbackUrl = server.url("/mirror/app.apk").toString();
+        server.enqueue(new MockResponse().setBody("unexpected data"));
+        server.enqueue(new MockResponse().setBody(new Buffer().write(payload)));
+        File downloaded = new OtaClient().downloadVerified(update, context.getCacheDir(), null, new CancelScope());
+        FileInputStream stream = new FileInputStream(downloaded);
+        try {
+            byte[] actual = new byte[payload.length];
+            new DataInputStream(stream).readFully(actual);
+            assertArrayEquals(payload, actual);
+            assertEquals(-1, stream.read());
+        } finally {
+            stream.close();
+        }
+        assertEquals("/app.apk", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+        assertEquals("/mirror/app.apk", server.takeRequest(5, TimeUnit.SECONDS).getPath());
+    }
+
     @Test public void saveApkToDownloadsCopiesVerifiedPackageWithoutRemovingSource() throws Exception {
         File source = File.createTempFile("tvbox-save-test-", ".apk", context.getCacheDir());
         FileOutputStream output = new FileOutputStream(source);

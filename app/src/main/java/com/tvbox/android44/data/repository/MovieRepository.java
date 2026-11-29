@@ -105,17 +105,17 @@ public class MovieRepository {
 
     // ===== 冷却 =====
 
-    public boolean isCoolingDown(String apiLineId, long now) {
-        Long until = cooldownUntil.get(apiLineId);
+    public boolean isCoolingDown(ApiLine api, long now) {
+        Long until = cooldownUntil.get(api.requestKey());
         return until != null && until > now;
     }
 
-    void markCooldown(String apiLineId, long now) {
-        cooldownUntil.put(apiLineId, now + AppConstants.SOURCE_COOLDOWN_MS);
+    void markCooldown(ApiLine api, long now) {
+        cooldownUntil.put(api.requestKey(), now + AppConstants.SOURCE_COOLDOWN_MS);
     }
 
-    void clearCooldown(String apiLineId) {
-        cooldownUntil.remove(apiLineId);
+    void clearCooldown(ApiLine api) {
+        cooldownUntil.remove(api.requestKey());
     }
 
     public void onTrimMemory() {
@@ -134,7 +134,7 @@ public class MovieRepository {
     // ===== 异步操作 =====
 
     public Request fetchHome(ApiLine apiLine, int page, Callback<PagedMovies> cb) {
-        return submitList("home|" + apiLine.id + "|" + page, apiLine, page, null, cb);
+        return submitList("home|" + apiLine.requestKey() + "|" + page, apiLine, page, null, cb);
     }
 
     public Request fetchByCategory(ApiLine apiLine, String typeId, int page,
@@ -150,18 +150,36 @@ public class MovieRepository {
      */
     public Request fetchByCategories(ApiLine apiLine, List<String> typeIds, int page,
                                      Callback<PagedMovies> cb) {
-        String key = "cat|" + apiLine.id + "|" + typeKey(typeIds) + "|" + page;
+        String key = "cat|" + apiLine.requestKey() + "|" + typeKey(typeIds) + "|" + page;
         return submitList(key, apiLine, page, typeIds, cb);
     }
 
     public Request fetchHomepageBackup(ApiLine apiLine, Callback<PagedMovies> cb) {
-        String key = "cat|" + apiLine.id + "|" + typeKey(null) + "|1";
+        String key = "cat|" + apiLine.requestKey() + "|" + typeKey(null) + "|1";
         return submitList(key, apiLine, 1, null, true, cb);
+    }
+
+    /** Resolve a listing title on the selected source before opening its detail screen. */
+    public Request findMovieByTitle(ApiLine api, String title, String year, Callback<Movie> callback) {
+        Request request = new Request();
+        String key = "resolve-title|" + api.requestKey() + "|" + title + "|" + year;
+        submitMerged(key, request, scope -> {
+            Result<PagedMovies> page = searchSync(api, title, 1, scope, AppConstants.HOME_BACKUP_TIMEOUT_MS);
+            if (page.isCancelled()) return cancelledResult();
+            if (page.isFailure()) {
+                Result.Failure<?> failure = page.asFailure();
+                return new Result.Failure<>(failure.kind, failure.userMessage, failure.cause);
+            }
+            Movie expected = new Movie(null, api.id, api.name, title);
+            expected.year = year;
+            return new Result.Success<>(DetailSupplement.bestResumeMatch(expected, page.data().movies));
+        }, callback);
+        return request;
     }
 
     /** 分类表（ac=list）：30 分钟缓存；失败不进入来源冷却（不阻塞列表请求）。 */
     public Request fetchCategories(ApiLine apiLine, Callback<List<Category>> cb) {
-        String key = "cats|" + apiLine.id;
+        String key = "cats|" + apiLine.requestKey();
         CacheEntry<List<Category>> cached = categoryCache.get(key);
         long now = System.currentTimeMillis();
         if (cached != null && now - cached.at <= AppConstants.CATEGORY_CACHE_TTL_MS) {
@@ -174,7 +192,7 @@ public class MovieRepository {
             @Override
             public Result<List<Category>> work(CancelScope scope) {
                 try {
-                    VodResponseDto dto = client.listCategories(apiLine.baseUrl,
+                    VodResponseDto dto = client.listCategories(apiLine,
                             AppConstants.LIST_CALL_TIMEOUT_MS, scope);
                     List<Category> categories = MacCmsMapper.toCategories(dto);
                     if (categories.isEmpty()) {
@@ -200,7 +218,7 @@ public class MovieRepository {
     }
 
     public Request fetchDetail(ApiLine apiLine, String movieId, Callback<Movie> cb) {
-        String key = "detail|" + apiLine.id + "|" + movieId;
+        String key = "detail|" + apiLine.requestKey() + "|" + movieId;
         CacheEntry<Movie> cached = detailCache.get(key);
         long now = System.currentTimeMillis();
         if (cached != null && now - cached.at <= AppConstants.DETAIL_CACHE_TTL_MS) {
@@ -222,26 +240,31 @@ public class MovieRepository {
     /** 同步搜索（多源编排调用；带整体超时；取消返回 Cancelled 且不计失败）。 */
     public Result<PagedMovies> searchSync(ApiLine apiLine, String keyword, int page,
                                           CancelScope scope, long timeoutMs) {
-        String key = "search|" + apiLine.id + "|" + keyword + "|" + page;
+        return searchSync(apiLine, keyword, page, scope, timeoutMs, false);
+    }
+
+    Result<PagedMovies> searchSync(ApiLine apiLine, String keyword, int page,
+                                   CancelScope scope, long timeoutMs, boolean fresh) {
+        String key = "search|" + apiLine.requestKey() + "|" + keyword + "|" + page;
         CacheEntry<PagedMovies> cached = listCache.get(key);
         long now = System.currentTimeMillis();
-        if (cached != null && now - cached.at <= AppConstants.LIST_CACHE_TTL_MS) {
+        if (!fresh && cached != null && now - cached.at <= AppConstants.LIST_CACHE_TTL_MS) {
             return new Result.Success<PagedMovies>(cached.value, apiLine.id, true);
         }
-        if (isCoolingDown(apiLine.id, now)) {
+        if (!fresh && isCoolingDown(apiLine, now)) {
             return new Result.Failure<PagedMovies>(ErrorKind.TIMEOUT, "来源冷却中", null);
         }
         try {
-            VodResponseDto dto = client.query(apiLine.baseUrl, keyword, null, null, 0, timeoutMs, scope);
+            VodResponseDto dto = client.query(apiLine, keyword, null, null, 0, timeoutMs, scope);
             PagedMovies mapped = MacCmsMapper.toPagedMovies(apiLine, dto);
             listCache.put(key, new CacheEntry<PagedMovies>(mapped, now));
-            clearCooldown(apiLine.id);
+            clearCooldown(apiLine);
             return new Result.Success<PagedMovies>(mapped, apiLine.id, false);
         } catch (IOException e) {
             if (scope.isCancelled()) {
                 return cancelledResult();
             }
-            markCooldown(apiLine.id, now);
+            markCooldown(apiLine, now);
             ErrorKind kind = ErrorKind.fromException(e);
             if (com.tvbox.android44.BuildConfig.DEBUG) {
                 android.util.Log.d("TVBOX_ERR", kind + " " + e.getClass().getSimpleName());
@@ -266,7 +289,9 @@ public class MovieRepository {
                                final List<String> typeIds, final boolean backupProbe, final Callback<PagedMovies> cb) {
         CacheEntry<PagedMovies> cached = listCache.get(key);
         long now = System.currentTimeMillis();
-        if (!backupProbe && cached != null && now - cached.at <= AppConstants.LIST_CACHE_TTL_MS) {
+        boolean firstUnfilteredPage = page == 1 && (typeIds == null || typeIds.isEmpty());
+        if (!backupProbe && cached != null && now - cached.at <= AppConstants.LIST_CACHE_TTL_MS
+                && (!firstUnfilteredPage || !cached.value.movies.isEmpty())) {
             Request noop = new Request();
             deliverMain(noop, cb, new Result.Success<PagedMovies>(cached.value, apiLine.id, true));
             return noop;
@@ -279,13 +304,13 @@ public class MovieRepository {
                 try {
                     PagedMovies mapped = fetchMappedPage(apiLine, page, typeIds, timeoutMs, scope);
                     listCache.put(key, new CacheEntry<PagedMovies>(mapped, System.currentTimeMillis()));
-                    clearCooldown(apiLine.id);
+                    clearCooldown(apiLine);
                     return new Result.Success<PagedMovies>(mapped, apiLine.id, false);
                 } catch (IOException e) {
                     if (scope.isCancelled()) {
                         return cancelledResult();
                     }
-                    if (!backupProbe) markCooldown(apiLine.id, System.currentTimeMillis());
+                    if (!backupProbe) markCooldown(apiLine, System.currentTimeMillis());
                     ErrorKind kind = ErrorKind.fromException(e);
             if (com.tvbox.android44.BuildConfig.DEBUG) {
                 android.util.Log.d("TVBOX_ERR", kind + " " + e.getClass().getSimpleName());
@@ -302,12 +327,12 @@ public class MovieRepository {
                                         final long timeoutMs,
                                         final CancelScope scope) throws IOException {
         if (typeIds == null || typeIds.isEmpty()) {
-            VodResponseDto dto = client.queryPage(apiLine.baseUrl, page, null,
+            VodResponseDto dto = client.queryPage(apiLine, page, null,
                     timeoutMs, scope);
             return MacCmsMapper.toPagedMovies(apiLine, dto);
         }
         if (typeIds.size() == 1) {
-            VodResponseDto dto = client.queryPage(apiLine.baseUrl, page, typeIds.get(0),
+            VodResponseDto dto = client.queryPage(apiLine, page, typeIds.get(0),
                     timeoutMs, scope);
             return MacCmsMapper.toPagedMovies(apiLine, dto);
         }
@@ -317,7 +342,7 @@ public class MovieRepository {
             jobs.add(new Callable<PagedMovies>() {
                 @Override
                 public PagedMovies call() throws Exception {
-                    VodResponseDto dto = client.queryPage(apiLine.baseUrl, page, typeId,
+                    VodResponseDto dto = client.queryPage(apiLine, page, typeId,
                             timeoutMs, scope);
                     return MacCmsMapper.toPagedMovies(apiLine, dto);
                 }
@@ -401,7 +426,7 @@ public class MovieRepository {
     private Result<Movie> doFetchDetail(ApiLine apiLine, String movieId, String cacheKey,
                                         CancelScope scope) {
         try {
-            VodResponseDto dto = client.query(apiLine.baseUrl, null, null, movieId, 0,
+            VodResponseDto dto = client.query(apiLine, null, null, movieId, 0,
                     AppConstants.DETAIL_SUPPLEMENT_TIMEOUT_MS * 2, scope);
             // 详情响应必须解析播放串（includePlays=true）
             PagedMovies mapped = MacCmsMapper.toPagedMovies(apiLine, dto, true);
@@ -411,7 +436,7 @@ public class MovieRepository {
             Movie m = mapped.movies.get(0);
             if (m.playSources.isEmpty()) {
                 // 极少数源列表形态详情缺播放串，重取一次完整详情
-                VodResponseDto full = client.query(apiLine.baseUrl, null, null, movieId, 0,
+                VodResponseDto full = client.query(apiLine, null, null, movieId, 0,
                         AppConstants.DETAIL_SUPPLEMENT_TIMEOUT_MS * 2, scope);
                 PagedMovies mappedFull = MacCmsMapper.toPagedMovies(apiLine, full, true);
                 if (!mappedFull.movies.isEmpty()) {
@@ -425,13 +450,13 @@ public class MovieRepository {
                 }
             }
             detailCache.put(cacheKey, new CacheEntry<Movie>(m, System.currentTimeMillis()));
-            clearCooldown(apiLine.id);
+            clearCooldown(apiLine);
             return new Result.Success<Movie>(m, apiLine.id, false);
         } catch (IOException e) {
             if (scope.isCancelled()) {
                 return cancelledResult();
             }
-            markCooldown(apiLine.id, System.currentTimeMillis());
+            markCooldown(apiLine, System.currentTimeMillis());
             ErrorKind kind = ErrorKind.fromException(e);
             if (com.tvbox.android44.BuildConfig.DEBUG) {
                 android.util.Log.d("TVBOX_ERR", kind + " " + e.getClass().getSimpleName());

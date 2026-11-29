@@ -11,8 +11,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 豆瓣热播缓存：成功缓存 20 分钟；失败状态缓存 6 分钟；
- * 失败时优先返回仍可用的旧缓存。
+ * 豆瓣热播缓存：成功结果 20 分钟内复用，旧结果保留供请求失败时回退。
  */
 public class DoubanCache {
 
@@ -21,6 +20,7 @@ public class DoubanCache {
         public long cachedAt;
         public boolean ok;
         public long total;
+        public Boolean hasMore;
     }
 
     private final File file;
@@ -61,12 +61,13 @@ public class DoubanCache {
         return load().get(key);
     }
 
-    public synchronized void put(String key, List<DoubanHotItem> items, boolean ok, long total, long now) {
+    public synchronized void put(String key, List<DoubanHotItem> items, long total, boolean hasMore, long now) {
         Map<String, Entry> all = load();
         Entry e = new Entry();
         e.items = items;
-        e.ok = ok;
+        e.ok = true;
         e.total = total;
+        e.hasMore = hasMore;
         e.cachedAt = now;
         all.put(key, e);
         persist(all);

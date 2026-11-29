@@ -42,6 +42,20 @@ public class PlaybackSelectionTest {
         PlaybackSelection result = PlaybackSelection.resolve(movie(), saved, false);
         assertEquals(1, result.episodeIndex); assertEquals(99000, result.position);
     }
+    @Test public void crossSourceResumeRequiresAnUnambiguousEpisode() {
+        Movie movie = movie();
+        WatchHistoryItem saved = saved();
+        saved.episodeTitle = "EP02";
+        PlaybackSelection match = PlaybackSelection.resume(movie, saved, java.util.Collections.emptyList(), false);
+        assertEquals("new-id", match.source.lineId);
+        assertEquals(2, match.episodeIndex);
+        assertEquals(25000, match.position);
+        movie.playSources.get(1).episodes.add(new PlayEpisode(3, "第2集", "https://example.com/other.mp4"));
+        assertNull(PlaybackSelection.resume(movie, saved, java.util.Collections.emptyList(), false));
+        saved.episodeUrl = "https://example.com/2.m3u8";
+        assertEquals(2, PlaybackSelection.resume(movie, saved, java.util.Collections.emptyList(), false).episodeIndex);
+    }
+
     @Test public void missingTitleUsesClampedIndex() {
         WatchHistoryItem saved = saved(); saved.episodeTitle = "已删除的集"; saved.episodeIndex = 99;
         assertEquals(2, PlaybackSelection.resolve(movie(), saved, true).episodeIndex);

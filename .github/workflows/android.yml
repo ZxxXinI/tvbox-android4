@@ -25,7 +25,7 @@ jobs:
         run: sdkmanager 'platforms;android-35' 'build-tools;34.0.0' 'build-tools;35.0.0' 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
       - name: Tests, lint and Debug/Release validation builds
-        run: bash gradlew testDebugUnitTest testReleaseUnitTest lintDebug lintRelease assembleDebug assembleRelease --no-daemon --max-workers=4 --console=plain -PTVBOX_OTA_MANIFEST_URL=
+        run: bash gradlew testDebugUnitTest testReleaseUnitTest lintDebug lintRelease assembleDebug assembleRelease --no-daemon --max-workers=4 --console=plain -PTVBOX_OTA_MANIFEST_URL= -PTVBOX_SOURCE_CATALOG_SYNC=false
       - name: Release version and signing continuity regression tests
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
       - name: Phone AI configuration state regression

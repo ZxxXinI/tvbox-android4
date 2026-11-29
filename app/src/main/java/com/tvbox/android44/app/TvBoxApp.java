@@ -20,6 +20,7 @@ import com.tvbox.android44.data.repository.MultiSourceSearch;
 import com.tvbox.android44.data.repository.PlatformLiveRepository;
 import com.tvbox.android44.data.repository.RecommendRepository;
 import com.tvbox.android44.data.repository.UpdateRepository;
+import com.tvbox.android44.data.repository.VideoSourceCatalogRepository;
 import com.tvbox.android44.domain.update.StartupUpdatePolicy;
 
 import android.os.StrictMode;
@@ -44,6 +45,7 @@ public class TvBoxApp extends Application {
     private PlatformLiveRepository platformLive;
     private RecommendRepository recommend;
     private UpdateRepository updates;
+    private VideoSourceCatalogRepository sourceCatalog;
     private final StartupUpdatePolicy startupUpdates = new StartupUpdatePolicy();
 
     @Override
@@ -67,8 +69,10 @@ public class TvBoxApp extends Application {
             StrictMode.setVmPolicy(vp);
         }
         executors = new AppExecutors();
-        settings = new SettingsRepository(this);
         HttpClients.init(executors);
+        sourceCatalog = new VideoSourceCatalogRepository(executors,
+                getSharedPreferences("video_source_catalog", MODE_PRIVATE));
+        settings = new SettingsRepository(this, sourceCatalog);
 
         history = new HistoryStore(this);
         executors.disk().execute(new Runnable() {
@@ -98,6 +102,8 @@ public class TvBoxApp extends Application {
     public SettingsRepository settings() {
         return settings;
     }
+
+    public VideoSourceCatalogRepository sourceCatalog() { return sourceCatalog; }
 
     public HistoryStore history() {
         return history;

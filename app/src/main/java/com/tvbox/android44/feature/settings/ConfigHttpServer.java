@@ -247,14 +247,11 @@ public class ConfigHttpServer {
     }
 
     private void loadModels(Socket socket, Map<String, String> fields) throws IOException {
-        AiProvider provider = null;
-        for (AiProvider candidate : SettingsRepository.AI_PROVIDERS) {
-            if (candidate.id.equals(fields.get("provider"))) provider = candidate;
-        }
+        AiProvider provider = submittedProvider(fields);
         String key = fields.get("apiKey");
         if (provider == null || !AiProvider.validApiKey(key)) {
             respond(socket, 400, "Bad Request", "application/json; charset=utf-8",
-                    new com.google.gson.Gson().toJson(AiModelsClient.Catalog.error("请检查提供方和 API Key")));
+                    new com.google.gson.Gson().toJson(AiModelsClient.Catalog.error("请检查提供方、API 地址和 API Key")));
             return;
         }
         CancelScope scope = new CancelScope();
@@ -386,19 +383,21 @@ public class ConfigHttpServer {
             if (provider == null || model == null || key == null) {
                 return false;
             }
-            boolean known = false;
-            for (com.tvbox.android44.domain.model.AiProvider p : SettingsRepository.AI_PROVIDERS) {
-                if (p.id.equals(provider)) {
-                    known = true;
-                    break;
-                }
-            }
-            return known && !model.trim().isEmpty() && AiProvider.validApiKey(key);
+            return submittedProvider(fields) != null && !model.trim().isEmpty() && AiProvider.validApiKey(key);
         }
         String name = fields.get("name");
         String url = fields.get("baseUrl");
         return name != null && !name.trim().isEmpty()
                 && url != null && SettingsRepository.isValidBaseUrl(url.trim());
+    }
+
+    private static AiProvider submittedProvider(Map<String, String> fields) {
+        String id = fields.get("provider");
+        if (AiProvider.CUSTOM_ID.equals(id)) return AiProvider.custom(fields.get("apiBase"));
+        for (AiProvider provider : SettingsRepository.AI_PROVIDERS) {
+            if (provider.id.equals(id)) return provider;
+        }
+        return null;
     }
 
     private static void respond(Socket socket, int code, String reason, String contentType,

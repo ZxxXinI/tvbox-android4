@@ -8,11 +8,17 @@ public class PosterEntry {
     /** 备注：更新至 x 集 / 评分 / 进度。 */
     public final String subtitle;
     public final String posterUrl;
+    public final String badge;
     /** 原始对象：Movie / DoubanHotItem / WatchHistoryItem。 */
     public final Object payload;
 
     public PosterEntry(String key, String title, String subtitle, String posterUrl, Object payload) {
+        this(key, title, subtitle, posterUrl, payload, null);
+    }
+
+    public PosterEntry(String key, String title, String subtitle, String posterUrl, Object payload, String badge) {
         this.key = key;
+        this.badge = badge;
         this.title = title;
         this.subtitle = subtitle;
         this.posterUrl = posterUrl;

@@ -41,7 +41,10 @@ public class PlayerFlowTest {
         MovieRepository localMovies;
         DetailSupplement localSupplement;
         void configure(String url) {
-            localSettings = new TestSettings(new ApiLine("local", "测试源", url, false));
+            configure(new ApiLine("local", "测试源", url, false));
+        }
+        void configure(ApiLine... sources) {
+            localSettings = new TestSettings(sources);
             localMovies = new MovieRepository(executors().network(), executors().sourceRequests());
             localSupplement = new DetailSupplement(executors().network(), localMovies, localSettings);
         }
@@ -84,6 +87,7 @@ public class PlayerFlowTest {
                 case "isPlaying": return playWhenReady && state == Player.STATE_READY;
                 case "getCurrentPosition": case "getBufferedPosition": return position;
                 case "getDuration": case "getContentDuration": return duration;
+                case "isCurrentWindowSeekable": return true;
                 case "getCurrentTimeline": return Timeline.EMPTY;
                 case "getAvailableCommands": return Player.Commands.EMPTY;
                 case "getCurrentTracks": return Tracks.EMPTY;
@@ -192,16 +196,16 @@ public class PlayerFlowTest {
         press(player, KeyEvent.KEYCODE_DPAD_LEFT);
         assertTrue(player.findViewById(R.id.player_prev).hasFocus());
         for (int id : new int[]{R.id.player_toggle, R.id.player_next, R.id.player_speed,
-                R.id.player_change_line, R.id.player_exit}) {
+                R.id.player_settings}) {
             press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
             assertTrue("unreachable player action " + id, player.findViewById(id).hasFocus());
         }
         press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
-        assertTrue(player.findViewById(R.id.player_exit).hasFocus());
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
         press(player, KeyEvent.KEYCODE_DPAD_UP);
         assertTrue(player.findViewById(R.id.player_seek).hasFocus());
         press(player, KeyEvent.KEYCODE_DPAD_DOWN);
-        assertTrue(player.findViewById(R.id.player_exit).hasFocus());
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
         assertEquals(20000, first.position); assertTrue(first.playWhenReady);
         assertEquals(1, player.players.size());
     }
@@ -339,18 +343,28 @@ public class PlayerFlowTest {
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
-    public void focusedSpeedLineAndExitExecuteTheirOwnActions() throws Exception {
+    public void focusedSpeedAndSettingsWorkAndBackExitsPlayback() throws Exception {
         TestPlayerActivity player = player(); player.findViewById(R.id.player_speed).requestFocus();
         press(player, KeyEvent.KEYCODE_DPAD_CENTER);
         assertEquals(1.25f, player.current().parameters.speed, 0.001f);
         assertTrue(player.current().playWhenReady); assertEquals(1, player.players.size());
-        player.findViewById(R.id.player_change_line).requestFocus();
-        press(player, KeyEvent.KEYCODE_ENTER);
+        selectPlaybackLine(player, 1);
         assertTrue(line(player).endsWith("lineB")); assertEquals(2, player.players.size());
-        assertTrue(player.findViewById(R.id.player_change_line).hasFocus());
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
         assertTrue(player.current().playWhenReady);
-        player.findViewById(R.id.player_exit).requestFocus();
-        press(player, KeyEvent.KEYCODE_DPAD_CENTER); assertTrue(player.isFinishing());
+        press(player, KeyEvent.KEYCODE_BACK);
+        assertTrue(player.isFinishing());
+    }
+
+    private void selectPlaybackLine(TestPlayerActivity player, int index) {
+        assertTrue(player.findViewById(R.id.player_settings).requestFocus());
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        PlayerOptionsDialog dialog = (PlayerOptionsDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(dialog.isShowing());
+        android.widget.ListView options = dialog.findViewById(android.R.id.list);
+        assertTrue(options.performItemClick(null, 3, 3));
+        assertTrue(options.performItemClick(null, index, index));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
     }
 
     @Test public void changingLineWhilePausedKeepsTheMatchedEpisodeAndPosition() throws Exception {
@@ -360,13 +374,12 @@ public class PlayerFlowTest {
         player.findViewById(R.id.player_toggle).requestFocus();
         press(player, KeyEvent.KEYCODE_DPAD_CENTER);
         assertFalse(player.current().playWhenReady);
-        player.findViewById(R.id.player_change_line).requestFocus();
-        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        selectPlaybackLine(player, 1);
         assertTrue(line(player).endsWith("lineB"));
         assertEquals(1, (int) ReflectionHelpers.getField(player, "episodeIndex"));
         assertEquals(25000, player.current().position);
         assertFalse(player.current().playWhenReady);
-        assertTrue(player.findViewById(R.id.player_change_line).hasFocus());
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
     }
 
     @Test public void unmatchedEpisodesAreNeverSelectedAutomaticallyOrGivenOldProgress() throws Exception {
@@ -381,8 +394,7 @@ public class PlayerFlowTest {
 
         press(player, KeyEvent.KEYCODE_DPAD_CENTER);
         assertEquals(View.GONE, player.findViewById(R.id.player_error).getVisibility());
-        player.findViewById(R.id.player_change_line).requestFocus();
-        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        selectPlaybackLine(player, 1);
         assertTrue(line(player).endsWith("lineB"));
         assertEquals(0, player.current().position);
         assertEquals("Special", ((PlayEpisode) ReflectionHelpers.getField(player, "currentEpisode")).title);
@@ -404,12 +416,12 @@ public class PlayerFlowTest {
         TextView description = screen.get().findViewById(R.id.detail_desc);
         await(() -> button.getVisibility() == View.VISIBLE);
         assertTrue(button.requestFocus());
-        assertEquals(3, description.getMaxLines());
+        assertEquals(2, description.getMaxLines());
         assertFalse(description.isFocusable());
         button.performClick();
         android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertTrue(dialog.isShowing());
-        assertEquals(3, description.getMaxLines());
+        assertEquals(2, description.getMaxLines());
         dialog.dismiss();
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertTrue(button.hasFocus());
@@ -469,7 +481,7 @@ public class PlayerFlowTest {
         TestPlayerActivity player = player(launch.intent); player.current().state(Player.STATE_READY);
         key(player, KeyEvent.KEYCODE_3); player.current().state(Player.STATE_READY);
         key(player, KeyEvent.KEYCODE_3); player.current().state(Player.STATE_READY);
-        player.findViewById(R.id.player_change_line).performClick(); player.current().state(Player.STATE_READY);
+        selectPlaybackLine(player, 1); player.current().state(Player.STATE_READY);
         unblockDisk = new CountDownLatch(1); CountDownLatch blocked = new CountDownLatch(1);
         app.executors().disk().execute(() -> { blocked.countDown(); try { unblockDisk.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); } });
         assertTrue(blocked.await(3, TimeUnit.SECONDS));
@@ -480,8 +492,11 @@ public class PlayerFlowTest {
         assertTrue(((String) ReflectionHelpers.getField(details.get(), "selectedLineId")).endsWith("lineB"));
         assertEquals("继续播放 第3集", ((TextView) details.get().findViewById(R.id.detail_continue)).getText().toString());
         androidx.recyclerview.widget.RecyclerView grid = details.get().findViewById(R.id.detail_episodes);
-        grid.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY));
-        grid.layout(0, 0, 1200, 640); Shadows.shadowOf(Looper.getMainLooper()).idle();
+        View decor = details.get().getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, 1200, 640);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertNotNull(grid.findViewHolderForAdapterPosition(2)); assertTrue(grid.findViewHolderForAdapterPosition(2).itemView.hasFocus());
         details.get().findViewById(R.id.detail_continue).performClick();
         WatchHistoryItem next = (WatchHistoryItem) Shadows.shadowOf(details.get()).getNextStartedActivityForResult().intent.getSerializableExtra(PlayerActivity.EXTRA_HISTORY_ITEM);
@@ -547,6 +562,134 @@ public class PlayerFlowTest {
         screens.add(restored); await(() -> !restored.get().players.isEmpty());
         assertEquals(0, (int) ReflectionHelpers.getField(restored.get(), "episodeIndex"));
         assertEquals(99000, restored.get().current().position);
+    }
+
+    @Test public void historyFromRemovedCatalogSourceUsesSavedAddressAndProgress() throws Exception {
+        WatchHistoryItem history = new WatchHistoryItem();
+        history.apiLineId = "niuniu";
+        history.movieId = "123";
+        history.movieName = "Historical movie";
+        history.lineId = "niuniu|line";
+        history.episodeTitle = "Episode 3";
+        history.episodeIndex = 2;
+        history.episodeUrl = "https://example.com/saved.mp4";
+        history.position = 42000;
+        history.duration = 120000;
+
+        TestPlayerActivity screen = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, history.apiLineId)
+                .putExtra(PlayerActivity.EXTRA_MOVIE_ID, history.movieId)
+                .putExtra(PlayerActivity.EXTRA_LINE_ID, history.lineId)
+                .putExtra(PlayerActivity.EXTRA_RESUME_POSITION, history.position)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, history.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, history));
+        assertEquals(42000, screen.current().position);
+        screen.finish();
+        Intent result = Shadows.shadowOf(screen).getResultIntent();
+        WatchHistoryItem resumed = (WatchHistoryItem) result.getSerializableExtra(PlayerActivity.EXTRA_HISTORY_ITEM);
+        assertEquals(history.apiLineId, resumed.apiLineId);
+        assertEquals(history.movieId, resumed.movieId);
+        assertEquals(history.episodeIndex, resumed.episodeIndex);
+    }
+
+    @Test @Config(sdk = {16, 19, 23, 28})
+    public void recoveryWaitsForBackupAndKeepsTheSameEpisodeAndPosition() throws Exception {
+        app.configure(new ApiLine("local", "主源", server.url("/api/").toString(), false),
+                new ApiLine("backup", "备用源", server.url("/backup/").toString(), false));
+        CountDownLatch searched = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) throws InterruptedException {
+                if (!request.getPath().startsWith("/backup/")) return new MockResponse().setResponseCode(503);
+                searched.countDown();
+                if (!proceed.await(2, TimeUnit.SECONDS)) return new MockResponse().setResponseCode(503);
+                return new MockResponse().setBody("{\"list\":[{\"vod_id\":44,\"type_id\":1,\"vod_name\":\"测试影片\","
+                        + "\"vod_year\":\"2024\",\"vod_play_from\":\"hls\",\"vod_play_url\":\""
+                        + "EP03$https://example.com/new-3.mp4#EP02$https://example.com/new-2.mp4\"}]}");
+            }
+        });
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = "local"; saved.movieId = "1"; saved.movieName = "测试影片"; saved.movieYear = "2024";
+        saved.lineId = "local|lineA"; saved.episodeTitle = "第2集"; saved.episodeIndex = 0;
+        saved.episodeUrl = "https://example.com/old-2.mp4"; saved.position = 28000; saved.duration = 100000;
+        assertTrue(app.history().addOrUpdate(saved));
+        TestPlayerActivity player = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, "local").putExtra(PlayerActivity.EXTRA_MOVIE_ID, "1")
+                .putExtra(PlayerActivity.EXTRA_LINE_ID, saved.lineId)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, saved.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_RESUME_POSITION, saved.position)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved));
+        try {
+            player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
+            assertTrue(searched.await(1, TimeUnit.SECONDS));
+            assertEquals(1, player.players.size());
+            assertEquals(View.GONE, player.findViewById(R.id.player_error).getVisibility());
+            assertEquals(28000, app.history().find("local", "1").position);
+        } finally {
+            proceed.countDown();
+        }
+        await(() -> player.players.size() == 2);
+        assertTrue(line(player).startsWith("backup|"));
+        assertEquals(1, (int) ReflectionHelpers.getField(player, "episodeIndex"));
+        assertEquals(28000, player.current().position);
+    }
+
+    @Test public void recoveryExhaustionDoesNotReplaceHistoryWithAnUnmatchedEpisode() throws Exception {
+        app.configure(new ApiLine("local", "主源", server.url("/api/").toString(), false),
+                new ApiLine("backup", "备用源", server.url("/backup/").toString(), false));
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if (!request.getPath().startsWith("/backup/")) return new MockResponse().setResponseCode(503);
+                return new MockResponse().setBody(detail().replace("第2集", "第8集"));
+            }
+        });
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = "local"; saved.movieId = "1"; saved.movieName = "测试影片";
+        saved.lineId = "local|lineA"; saved.episodeTitle = "第2集";
+        saved.episodeUrl = "https://example.com/old-2.mp4"; saved.position = 28000; saved.duration = 100000;
+        assertTrue(app.history().addOrUpdate(saved));
+        TestPlayerActivity player = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, "local").putExtra(PlayerActivity.EXTRA_MOVIE_ID, "1")
+                .putExtra(PlayerActivity.EXTRA_LINE_ID, saved.lineId)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, saved.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_RESUME_POSITION, saved.position)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved));
+        player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
+        await(() -> player.findViewById(R.id.player_error).getVisibility() == View.VISIBLE);
+        assertEquals(1, player.players.size());
+        player.finish();
+        WatchHistoryItem snapshot = (WatchHistoryItem) Shadows.shadowOf(player).getResultIntent()
+                .getSerializableExtra(PlayerActivity.EXTRA_HISTORY_ITEM);
+        assertEquals(28000, snapshot.position);
+        assertEquals("第2集", snapshot.episodeTitle);
+        assertEquals(28000, app.history().find("local", "1").position);
+    }
+
+    @Test public void introSkipsOncePerNewEpisodeAndPictureChangesWithoutRebuilding() throws Exception {
+        app.settings().setDefaultIntroSeconds(20);
+        app.settings().setIntroSeconds("local", "1", 30);
+        TestPlayerActivity player = player();
+        FakePlayer first = player.current();
+        first.state(Player.STATE_READY);
+        assertEquals(30000, first.position);
+        first.position = 2000;
+        first.state(Player.STATE_BUFFERING);
+        first.state(Player.STATE_READY);
+        assertEquals(2000, first.position);
+
+        player.findViewById(R.id.player_settings).performClick();
+        PlayerOptionsDialog dialog = (PlayerOptionsDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        android.widget.ListView options = dialog.findViewById(android.R.id.list);
+        options.performItemClick(null, 0, 0);
+        options.performItemClick(null, 1, 1);
+        assertEquals(1, app.settings().pictureMode());
+        assertEquals(1, player.players.size());
+        dialog.onBackPressed();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
+        press(player, KeyEvent.KEYCODE_3);
+        player.current().state(Player.STATE_READY);
+        assertEquals(30000, player.current().position);
     }
 
     @Test public void failedFirstDetailCanLaunchLastUrlWithOriginalHistoryMetadata() throws Exception {

@@ -58,6 +58,14 @@ class PrepareReleaseTest(unittest.TestCase):
         self.assertTrue(metadata['canUpgradePreviousInstallation'])
         self.assertEqual(1, metadata['previousVersionCode'])
 
+    def test_mirror_is_recorded_with_primary_url_and_same_digest(self):
+        mirror = 'https://example.test/mirror/app-release.apk'
+        self.invoke('--apk-fallback-url', mirror)
+        manifest = json.loads((self.output / 'update.json').read_text(encoding='utf-8-sig'))
+        self.assertEqual(mirror, manifest['apkFallbackUrl'])
+        self.assertEqual('https://example.com/app-release.apk', manifest['apkUrl'])
+        self.assertEqual(hashlib.sha256(self.current.read_bytes()).hexdigest(), manifest['apkSha256'])
+
     def test_nonincreasing_version_refuses_output(self):
         self.code = 1
         with self.assertRaisesRegex(ValueError, '版本码'):

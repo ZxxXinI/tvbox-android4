@@ -91,7 +91,9 @@ public class MultiSourceSearchTest {
         executor.shutdown(); assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
         Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         assertEquals(0, callbacks.get());
-        assertFalse(repo.isCoolingDown("main", System.currentTimeMillis()));
-        assertFalse(repo.isCoolingDown("other", System.currentTimeMillis()));
+        assertFalse(repo.isCoolingDown(new ApiLine("main", "主", server.url("/main/").toString(), false),
+                System.currentTimeMillis()));
+        assertFalse(repo.isCoolingDown(new ApiLine("other", "其他", server.url("/other/").toString(), false),
+                System.currentTimeMillis()));
     }
 }

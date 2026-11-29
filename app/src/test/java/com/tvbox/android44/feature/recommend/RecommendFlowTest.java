@@ -97,6 +97,28 @@ public class RecommendFlowTest {
         ask("相同问题"); finishWorker(); ask("相同问题"); finishWorker(); idle(); assertEquals(1, requests.get());
     }
 
+    @Test public void missingConfigurationLeadsToTheQrRowAndRefreshesUponReturn() {
+        MainActivity activity = screen.get();
+        app.localSettings.setAiApiKey("");
+        activity.selectTab(MainActivity.Tab.HOME, false);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        activity.selectTab(MainActivity.Tab.RECOMMEND, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View setup = page.requireView().findViewById(R.id.recommend_setup);
+        assertEquals(View.VISIBLE, setup.getVisibility());
+        assertEquals(View.GONE, page.requireView().findViewById(R.id.recommend_prompt).getVisibility());
+        setup.performClick();
+        activity.getSupportFragmentManager().executePendingTransactions();
+        idle();
+        assertEquals(R.id.settings_ai_qr, activity.getWindow().getDecorView().findFocus().getId());
+
+        app.localSettings.setAiApiKey("configured-fixture-key");
+        activity.selectTab(MainActivity.Tab.RECOMMEND, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertEquals(View.GONE, setup.getVisibility());
+        assertEquals(View.VISIBLE, page.requireView().findViewById(R.id.recommend_prompt).getVisibility());
+    }
+
     @Test public void invalidCredentialsPreservePreviousRecommendationsAndShowSetupGuidance() throws Exception {
         ask("上一批"); finishWorker(); idle(); assertEquals(1, items());
         server.setDispatcher(new Dispatcher() {

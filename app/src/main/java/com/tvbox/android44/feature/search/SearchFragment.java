@@ -18,6 +18,7 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.StateLayout;
@@ -71,6 +72,11 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
         grid = root.findViewById(R.id.search_grid);
         phoneSearchButton = root.findViewById(R.id.search_phone);
         phoneSearchButton.setOnClickListener(view -> openPhoneSearch());
+        TvUi.leadingIcon(input, R.drawable.tv_ic_search);
+        TvUi.leadingIcon((TextView) phoneSearchButton, R.drawable.tv_ic_qr);
+        TextView back = root.findViewById(R.id.search_back_home);
+        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
+        back.setOnClickListener(view -> requireActivity().onBackPressed());
 
         int columns = columnsForScale();
         grid.setLayoutManager(new GridLayoutManager(getActivity(), columns));
@@ -84,7 +90,7 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
                     DetailActivity.startForResult(getActivity(), m.apiLineId, m.id);
                 }
             }
-        });
+        }, 1.25f);
         grid.setAdapter(adapter);
         if (savedInstanceState != null) {
             lastQuery = savedInstanceState.getString("query");
@@ -314,9 +320,9 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
     private void renderResults(List<Movie> merged, boolean appendOnly) {
         List<PosterEntry> entries = new ArrayList<PosterEntry>();
         for (Movie m : merged) {
+            int sources = Math.max(1, m.availableSourceIds.size());
             entries.add(new PosterEntry(NameNormalizer.dedupeKey(m.name, m.year), m.name,
-                    m.remarks + (m.apiLineName.isEmpty() ? "" : " · " + m.apiLineName),
-                    m.posterUrl, m));
+                    TvUi.movieMetadata(m), m.posterUrl, m, getString(R.string.tv_source_badge, sources)));
         }
         adapter.updateEntries(entries);
     }

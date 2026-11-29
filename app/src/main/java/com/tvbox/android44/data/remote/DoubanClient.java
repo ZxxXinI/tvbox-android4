@@ -26,13 +26,19 @@ public class DoubanClient {
 
     public DoubanHotResponseDto recentHot(String category, int start, int limit,
                                           @Nullable CancelScope scope) throws IOException {
-        String url = API_BASE + category + "?start=" + start + "&limit=" + limit;
+        String url = okhttp3.HttpUrl.parse(API_BASE + category).newBuilder()
+                .addQueryParameter("start", String.valueOf(start))
+                .addQueryParameter("limit", String.valueOf(limit))
+                .addQueryParameter("category", "movie".equals(category) ? "movie" : "tv")
+                .addQueryParameter("type", category)
+                .build().toString();
         Map<String, String> headers = new HashMap<String, String>();
         headers.put("User-Agent",
-                "Mozilla/5.0 (Linux; Android 4.4.4) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/33.0.0.0 Mobile Safari/537.36");
-        headers.put("Referer", "https://m.douban.com/");
-        headers.put("Origin", "https://m.douban.com");
-        headers.put("Accept", "application/json");
+                "Mozilla/5.0 (Linux; Android 9; TVBox) AppleWebKit/537.36 "
+                        + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        headers.put("Referer", "https://movie.douban.com/tv/");
+        headers.put("Origin", "https://movie.douban.com");
+        headers.put("Accept", "application/json, text/plain, */*");
         Request.Builder rb = new Request.Builder().url(url).get();
         for (Map.Entry<String, String> h : headers.entrySet()) {
             rb.header(h.getKey(), h.getValue());

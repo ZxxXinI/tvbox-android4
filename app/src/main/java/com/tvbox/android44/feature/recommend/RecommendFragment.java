@@ -87,6 +87,11 @@ public class RecommendFragment extends Fragment {
         status = root.findViewById(R.id.recommend_status);
         state = root.findViewById(R.id.recommend_state);
         listView = root.findViewById(R.id.recommend_list);
+        root.findViewById(R.id.recommend_setup).setOnClickListener(v -> {
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) getActivity()).openAiSettings();
+            }
+        });
 
         listView.setLayoutManager(new LinearLayoutManager(getActivity()));
         int spacing = (int) (getResources().getDisplayMetrics().density * 10);
@@ -157,7 +162,31 @@ public class RecommendFragment extends Fragment {
         if (adapter.getItemCount() == 0) {
             state.showEmpty(getString(R.string.recommend_empty));
         }
+        updateSetupVisibility(root);
         return root;
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        if (getView() != null && !isHidden()) updateSetupVisibility(getView());
+    }
+
+    private void updateSetupVisibility(View root) {
+        boolean ready = TvBoxApp.get().settings().aiConfiguration().isReady();
+        View setup = root.findViewById(R.id.recommend_setup);
+        boolean hadFocus = setup.hasFocus();
+        boolean wasVisible = setup.getVisibility() == View.VISIBLE;
+        setup.setVisibility(ready ? View.GONE : View.VISIBLE);
+        root.findViewById(R.id.recommend_prompt).setVisibility(ready ? View.VISIBLE : View.GONE);
+        root.findViewById(R.id.recommend_quick_actions).setVisibility(ready ? View.VISIBLE : View.GONE);
+        if (!ready) {
+            setStatus(null);
+            state.showEmpty(getString(R.string.recommend_setup_required));
+        } else if (wasVisible) {
+            if (adapter.getItemCount() == 0) state.showEmpty(getString(R.string.recommend_empty));
+            else state.showContent();
+            if (hadFocus) input.requestFocus();
+        }
     }
 
     private void rebuildChips() {
@@ -338,6 +367,7 @@ public class RecommendFragment extends Fragment {
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
+        if (!hidden && getView() != null) updateSetupVisibility(getView());
         if (hidden && busy) {
             ++requestGeneration;
             if (handle != null) handle.cancel();

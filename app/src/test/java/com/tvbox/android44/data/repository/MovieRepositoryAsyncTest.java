@@ -54,7 +54,7 @@ public class MovieRepositoryAsyncTest {
         assertTrue(result.get().isSuccess());
         assertEquals(2, result.get().data().movies.size());
         assertEquals(3, server.getRequestCount());
-        assertFalse(repo.isCoolingDown(api.id, System.currentTimeMillis()));
+        assertFalse(repo.isCoolingDown(api, System.currentTimeMillis()));
     }
 
     @Test public void cancellingOneSubscriberKeepsSharedRequestForOtherCaller() throws Exception {
@@ -86,7 +86,7 @@ public class MovieRepositoryAsyncTest {
         assertEquals("标题 & 空格", request.getRequestUrl().queryParameter("wd"));
         scope.cancel();
         assertTrue(search.get(5, TimeUnit.SECONDS) instanceof Result.Cancelled);
-        assertFalse(repo.isCoolingDown(api.id, System.currentTimeMillis()));
+        assertFalse(repo.isCoolingDown(api, System.currentTimeMillis()));
     }
 
     @Test public void timeoutReturnsFailureAndCoolsOnlyFailedSource() {
@@ -94,8 +94,28 @@ public class MovieRepositoryAsyncTest {
         Result<PagedMovies> result = repo.searchSync(api, "慢源", 1, new CancelScope(), 150);
         assertTrue(result.isFailure());
         assertEquals(com.tvbox.android44.common.ErrorKind.TIMEOUT, result.asFailure().kind);
-        assertTrue(repo.isCoolingDown(api.id, System.currentTimeMillis()));
-        assertFalse(repo.isCoolingDown("other", System.currentTimeMillis()));
+        assertTrue(repo.isCoolingDown(api, System.currentTimeMillis()));
+        assertFalse(repo.isCoolingDown(new ApiLine(api.id, api.name, server.url("/new/").toString(), false),
+                System.currentTimeMillis()));
+    }
+
+    @Test public void triesMirrorWithinBudgetAndDoesNotReuseCacheForUpdatedAddresses() throws Exception {
+        server.enqueue(new MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE));
+        server.enqueue(new MockResponse().setBody(body("1")));
+        ApiLine withMirror = new ApiLine(api.id, api.name,
+                Arrays.asList(server.url("/slow/").toString(), server.url("/mirror/").toString()), false);
+        Result<PagedMovies> mirrored = repo.searchSync(withMirror, "title", 1, new CancelScope(), 2500);
+        assertTrue(mirrored.isSuccess());
+        assertEquals("1", mirrored.data().movies.get(0).id);
+        assertEquals("/slow/", server.takeRequest(1, TimeUnit.SECONDS).getRequestUrl().encodedPath());
+        assertEquals("/mirror/", server.takeRequest(1, TimeUnit.SECONDS).getRequestUrl().encodedPath());
+
+        server.enqueue(new MockResponse().setBody(body("2")));
+        ApiLine refreshed = new ApiLine(api.id, api.name, server.url("/refreshed/").toString(), false);
+        Result<PagedMovies> updated = repo.searchSync(refreshed, "title", 1, new CancelScope(), 2500);
+        assertTrue(updated.isSuccess());
+        assertEquals("2", updated.data().movies.get(0).id);
+        assertEquals("/refreshed/", server.takeRequest(1, TimeUnit.SECONDS).getRequestUrl().encodedPath());
     }
 
     @Test public void concurrentClientsShareThreeRequestLimit() throws Exception {

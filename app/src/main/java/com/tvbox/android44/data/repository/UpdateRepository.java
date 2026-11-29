@@ -55,17 +55,24 @@ public class UpdateRepository {
     private final ExecutorService executor;
     private final OtaClient client;
     private final String manifestUrl;
+    private final String fallbackManifestUrl;
     private final Context context;
 
     public UpdateRepository(ExecutorService executor, Context context) {
-        this(executor, context, new OtaClient(), BuildConfig.OTA_MANIFEST_URL);
+        this(executor, context, new OtaClient(), BuildConfig.OTA_MANIFEST_URL, BuildConfig.OTA_FALLBACK_MANIFEST_URL);
     }
 
     UpdateRepository(ExecutorService executor, Context context, OtaClient client, String manifestUrl) {
+        this(executor, context, client, manifestUrl, "");
+    }
+
+    UpdateRepository(ExecutorService executor, Context context, OtaClient client, String manifestUrl,
+                     String fallbackManifestUrl) {
         this.executor = executor;
         this.context = context.getApplicationContext();
         this.client = client;
         this.manifestUrl = manifestUrl;
+        this.fallbackManifestUrl = fallbackManifestUrl;
     }
 
     public String manifestUrl() {
@@ -89,8 +96,7 @@ public class UpdateRepository {
                     @Override
                     public Result<AppUpdate> call() {
                         try {
-                            String json = client.fetchManifest(url, scope);
-                            AppUpdate u = OtaManifestParser.parse(json);
+                            AppUpdate u = fetchUpdate(url, scope);
                             if (u.versionCode <= BuildConfig.VERSION_CODE) {
                                 return new Result.Failure<AppUpdate>(
                                         ErrorKind.OTHER, "当前已是最新版本", null);
@@ -111,6 +117,16 @@ public class UpdateRepository {
         return execute(scope, task, new Completion<AppUpdate>() {
             public void onResult(Result<AppUpdate> result) { cb.onResult(result); }
         });
+    }
+
+    private AppUpdate fetchUpdate(String url, CancelScope scope)
+            throws IOException, OtaManifestParser.ManifestException {
+        try {
+            return OtaManifestParser.parse(client.fetchManifest(url, scope));
+        } catch (IOException | OtaManifestParser.ManifestException error) {
+            if (scope.isCancelled() || fallbackManifestUrl.isEmpty()) throw error;
+            return OtaManifestParser.parse(client.fetchManifest(fallbackManifestUrl, scope));
+        }
     }
 
     /** Only a verified package can become an installable result. */

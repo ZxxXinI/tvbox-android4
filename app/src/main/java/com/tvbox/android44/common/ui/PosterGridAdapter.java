@@ -117,6 +117,16 @@ public class PosterGridAdapter extends RecyclerView.Adapter<PosterGridAdapter.Ho
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         final PosterEntry e = entries.get(position);
+        if (holder.badge != null) {
+            holder.badge.setText(e.badge);
+            holder.badge.setVisibility(android.text.TextUtils.isEmpty(e.badge) ? View.GONE : View.VISIBLE);
+        }
+        if (holder.progress != null && e.payload instanceof com.tvbox.android44.domain.model.WatchHistoryItem) {
+            com.tvbox.android44.domain.model.WatchHistoryItem history =
+                    (com.tvbox.android44.domain.model.WatchHistoryItem) e.payload;
+            holder.progress.setProgress(history.progressPercent());
+            holder.progress.setVisibility(history.duration > 0 ? View.VISIBLE : View.GONE);
+        }
         holder.title.setText(e.title);
         holder.subtitle.setText(e.subtitle == null ? "" : e.subtitle);
         holder.subtitle.setVisibility(e.subtitle == null || e.subtitle.isEmpty()
@@ -124,7 +134,9 @@ public class PosterGridAdapter extends RecyclerView.Adapter<PosterGridAdapter.Ho
         if (e.posterUrl != null && !e.posterUrl.isEmpty()) {
             Glide.with(holder.image.getContext())
                     .load(e.posterUrl)
-                    .centerCrop()
+                    .transform(new com.bumptech.glide.load.resource.bitmap.CenterCrop(),
+                            new com.bumptech.glide.load.resource.bitmap.RoundedCorners(Math.max(1,
+                                    Math.round(8 * holder.image.getResources().getDisplayMetrics().density))))
                     .placeholder(R.drawable.poster_placeholder)
                     .into(holder.image);
         } else {
@@ -150,12 +162,16 @@ public class PosterGridAdapter extends RecyclerView.Adapter<PosterGridAdapter.Ho
         final android.widget.ImageView image;
         final TextView title;
         final TextView subtitle;
+        final TextView badge;
+        final android.widget.ProgressBar progress;
 
         Holder(View itemView) {
             super(itemView);
             image = (android.widget.ImageView) itemView.findViewById(R.id.poster_image);
             title = itemView.findViewById(R.id.poster_title);
             subtitle = itemView.findViewById(R.id.poster_subtitle);
+            badge = itemView.findViewById(R.id.poster_badge);
+            progress = itemView.findViewById(R.id.poster_progress);
         }
     }
 }

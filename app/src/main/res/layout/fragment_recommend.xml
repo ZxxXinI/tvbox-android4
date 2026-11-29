@@ -8,7 +8,16 @@
     android:paddingTop="8dp"
     android:paddingBottom="16dp">
 
+    <TextView
+        android:id="@+id/recommend_setup"
+        style="@style/Widget.Tv.NavButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/recommend_open_setup"
+        android:visibility="gone" />
+
     <LinearLayout
+        android:id="@+id/recommend_prompt"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
@@ -50,6 +59,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/recommend_quick_actions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"

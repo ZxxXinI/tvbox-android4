@@ -14,6 +14,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.BaseActivity;
 import com.tvbox.android44.common.FocusScaler;
@@ -120,6 +121,10 @@ public class DetailActivity extends BaseActivity {
         episodesView = findViewById(R.id.detail_episodes);
         continueBtn = findViewById(R.id.detail_continue);
         playBtn = findViewById(R.id.detail_play);
+        TextView back = findViewById(R.id.detail_back);
+        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
+        back.setOnClickListener(view -> finish());
+        playBtn.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 18), null, null, null);
 
         linesView.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
         lineAdapter = new ChipAdapter(new ChipAdapter.OnChipClick() {
@@ -186,14 +191,16 @@ public class DetailActivity extends BaseActivity {
 
     private void loadDetail() {
         state.showLoading(null);
+        TvBoxApp.get().sourceCatalog().whenCacheLoaded(() -> {
+            if (!isFinishing() && !isActivityDestroyed()) requestDetail();
+        });
+    }
+
+    private void requestDetail() {
         ApiLine api = findApi(apiId);
         if (api == null) {
-            state.showError("视频接口不可用", new StateLayout.OnRetryListener() {
-                @Override
-                public void onRetry() {
-                    loadDetail();
-                }
-            });
+            state.showError(getString(R.string.source_unavailable_search), this::loadDetail);
+            offerHistoricalAddress();
             return;
         }
         detailRequest = TvBoxApp.get().movies().fetchDetail(api, movieId,
@@ -225,18 +232,7 @@ public class DetailActivity extends BaseActivity {
                             loadDetail();
                         }
                     });
-            if (!fallbackOffered && resumeHistory != null && resumeHistory.episodeUrl != null
-                    && okhttp3.HttpUrl.parse(resumeHistory.episodeUrl) != null) {
-                fallbackOffered = true;
-                TvDialogs.confirm(this, getString(R.string.history_fallback_title),
-                        getString(R.string.history_fallback_message), new TvDialogs.ConfirmListener() {
-                            @Override public void onConfirm() {
-                                if (!isFinishing() && !isActivityDestroyed()) {
-                                    PlayerActivity.startForResultWithHistory(DetailActivity.this, resumeHistory, true);
-                                }
-                            }
-                        });
-            }
+            offerHistoricalAddress();
             return;
         }
         movie = result.data();
@@ -251,6 +247,18 @@ public class DetailActivity extends BaseActivity {
         pendingFocus = null;
     }
 
+    private void offerHistoricalAddress() {
+        if (fallbackOffered || resumeHistory == null || resumeHistory.episodeUrl == null
+                || okhttp3.HttpUrl.parse(resumeHistory.episodeUrl) == null) return;
+        fallbackOffered = true;
+        TvDialogs.confirm(this, getString(R.string.history_fallback_title),
+                getString(R.string.history_fallback_message), () -> {
+                    if (!isFinishing() && !isActivityDestroyed()) {
+                        PlayerActivity.startForResultWithHistory(this, resumeHistory, true);
+                    }
+                });
+    }
+
     private void renderDetail() {
         title.setText(movie.name);
         StringBuilder m = new StringBuilder();
@@ -261,18 +269,24 @@ public class DetailActivity extends BaseActivity {
         meta.setText(m.toString());
         StringBuilder c = new StringBuilder();
         if (movie.director != null && !movie.director.isEmpty()) {
-            c.append("导演：").append(movie.director).append('\n');
+            c.append("导演：").append(movie.director);
         }
         if (movie.actor != null && !movie.actor.isEmpty()) {
-            c.append("演员：").append(movie.actor);
+            if (c.length() > 0) c.append(" · ");
+            c.append("主演：").append(movie.actor);
         }
         cast.setText(c.toString());
+        cast.setVisibility(c.length() == 0 ? View.GONE : View.VISIBLE);
+        TextView remarks = findViewById(R.id.detail_remarks);
+        remarks.setText(movie.remarks);
+        remarks.setVisibility(android.text.TextUtils.isEmpty(movie.remarks) ? View.GONE : View.VISIBLE);
+        updateEpisodeHeading();
         boolean hasDescription = movie.description != null && !movie.description.trim().isEmpty();
         desc.setText(hasDescription ? movie.description : getString(R.string.detail_description_empty));
         descriptionButton.setVisibility(hasDescription ? View.VISIBLE : View.GONE);
         if (movie.posterUrl != null && !movie.posterUrl.isEmpty()) {
             Glide.with(this).load(movie.posterUrl)
-                    .placeholder(R.drawable.poster_placeholder)
+                    .centerCrop()
                     .into((android.widget.ImageView) poster);
         }
 
@@ -295,6 +309,7 @@ public class DetailActivity extends BaseActivity {
         selectedLineId = defaultLine;
         selectedEpisode = selection == null ? -1 : selection.episodeIndex;
         selectLine(defaultLine, false);
+        continueBtn.setVisibility(h == null ? View.GONE : View.VISIBLE);
         continueBtn.setText(h == null ? getString(R.string.play_first_episode)
                 : getString(R.string.continue_episode, Math.max(0, selectedEpisode) + 1));
     }
@@ -362,6 +377,7 @@ public class DetailActivity extends BaseActivity {
                 if (source.episodes.get(i).title.equals(currentTitle)) {
                     selectedEpisode = i;
                     episodeAdapter.setSelected(i);
+                    updateEpisodeHeading();
                     return;
                 }
             }
@@ -371,6 +387,16 @@ public class DetailActivity extends BaseActivity {
                 Toast.makeText(this, "新线路没有当前集数，已切换到最近的集", Toast.LENGTH_SHORT).show();
             }
         }
+        updateEpisodeHeading();
+    }
+
+    private void updateEpisodeHeading() {
+        PlaySource source = movie == null ? null : findSource(selectedLineId);
+        int count = source == null ? 0 : source.episodes.size();
+        ((TextView) findViewById(R.id.detail_episode_title)).setText(count > 0
+                ? getString(R.string.tv_episode_count, count) : getString(R.string.tv_show_all_episodes));
+        ((TextView) findViewById(R.id.detail_episode_current)).setText(selectedEpisode >= 0 && count > 0
+                ? getString(R.string.tv_selected_episode, selectedEpisode + 1) : "");
     }
 
     private void startSupplement() {
@@ -428,6 +454,7 @@ public class DetailActivity extends BaseActivity {
         }
         selectedEpisode = index;
         episodeAdapter.setSelected(index);
+        updateEpisodeHeading();
         PlayerActivity.startForResult(this, apiId, movieId, selectedLineId, index);
     }
 
@@ -453,7 +480,9 @@ public class DetailActivity extends BaseActivity {
                 if (selection != null) {
                     selectedEpisode = selection.episodeIndex;
                     selectLine(selection.source.lineId, false);
+                    continueBtn.setVisibility(View.VISIBLE);
                     continueBtn.setText(getString(R.string.continue_episode, selectedEpisode + 1));
+                    updateEpisodeHeading();
                 }
             }
             restoreEpisodeFocus();

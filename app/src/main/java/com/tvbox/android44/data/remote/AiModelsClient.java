@@ -224,6 +224,7 @@ public class AiModelsClient {
         else if ("glm".equals(id)) candidates = new String[]{"glm-5.3", "glm-5.2", "glm-5.3-flash"};
         else if ("kimi".equals(id)) candidates = new String[]{"kimi-k2.5", "moonshot-v1-8k", "moonshot-v1-32k"};
         else if ("mimo".equals(id)) candidates = new String[]{"mimo-v2.5", "mimo-v2.5-pro", "mimo-v2.6-flash"};
+        else if (AiProvider.CUSTOM_ID.equals(id)) return Catalog.error(message);
         else return Catalog.error("请选择默认提供方");
         List<Model> models = new ArrayList<Model>();
         for (String model : candidates) models.add(new Model(model, model));

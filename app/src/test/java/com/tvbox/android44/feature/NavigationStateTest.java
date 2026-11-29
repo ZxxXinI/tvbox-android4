@@ -2,6 +2,7 @@ package com.tvbox.android44.feature;
 
 import android.os.Bundle;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.EditText;
 import androidx.recyclerview.widget.RecyclerView;
@@ -11,12 +12,16 @@ import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.ui.*;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.local.HistoryStore;
+import com.tvbox.android44.data.remote.CancelScope;
+import com.tvbox.android44.data.remote.DoubanClient;
+import com.tvbox.android44.data.remote.dto.DoubanHotResponseDto;
 import com.tvbox.android44.data.repository.*;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.AiRecommendItem;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.WatchHistoryItem;
 import com.tvbox.android44.feature.home.HomeFragment;
+import com.tvbox.android44.feature.detail.DetailActivity;
 import com.tvbox.android44.feature.main.MainActivity;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.player.PlayerActivity;
@@ -44,6 +49,7 @@ public class NavigationStateTest {
         private TestSettings testSettings;
         private MovieRepository testMovies;
         private MultiSourceSearch testSearch;
+        private DoubanRepository testDouban;
         private volatile List<WatchHistoryItem> historyItems = Collections.emptyList();
         private HistoryStore testHistory;
         void configure(String url) {
@@ -57,6 +63,10 @@ public class NavigationStateTest {
         @Override public SettingsRepository settings() { return testSettings == null ? super.settings() : testSettings; }
         @Override public MovieRepository movies() { return testMovies == null ? super.movies() : testMovies; }
         @Override public MultiSourceSearch search() { return testSearch == null ? super.search() : testSearch; }
+        void configureHotFeed(DoubanClient client) {
+            testDouban = new DoubanRepository(executors().network(), this, client);
+        }
+        @Override public DoubanRepository douban() { return testDouban == null ? super.douban() : testDouban; }
         @Override public synchronized HistoryStore history() {
             if (testHistory == null) {
                 testHistory = new HistoryStore(this) {
@@ -97,12 +107,7 @@ public class NavigationStateTest {
         assertTrue("UI did not reach expected state", condition.getAsBoolean());
     }
     @Test public void homeUsesSourceContentAndSavesCategorySelection() throws Exception {
-        RecyclerView tabs = controller.get().findViewById(R.id.home_tabs);
-        await(() -> tabs.getAdapter().getItemCount() == 2);
-        tabs.measure(android.view.View.MeasureSpec.makeMeasureSpec(1200, 1073741824),
-                android.view.View.MeasureSpec.makeMeasureSpec(100, 1073741824));
-        tabs.layout(0, 0, 1200, 100);
-        tabs.findViewHolderForAdapterPosition(1).itemView.performClick();
+        clickHomeTab("1");
         HomeFragment home = (HomeFragment) controller.get().getSupportFragmentManager().findFragmentByTag("HOME");
         Bundle saved = new Bundle(); home.onSaveInstanceState(saved);
         assertEquals("1", saved.getString("tab")); assertEquals("local", saved.getString("api"));
@@ -148,6 +153,102 @@ public class NavigationStateTest {
         assertFalse(status.isFocusable());
     }
 
+    private void clickHomeTab(String id) throws Exception {
+        RecyclerView tabs = controller.get().findViewById(R.id.home_tabs);
+        ChipAdapter chips = (ChipAdapter) tabs.getAdapter();
+        await(() -> chips.indexOf(id) >= 0);
+        tabs.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
+        tabs.layout(0, 0, 1200, 100);
+        assertTrue(tabs.findViewHolderForAdapterPosition(chips.indexOf(id)).itemView.performClick());
+    }
+
+    @Test public void homeSwitchesWhenTheDefaultRepliesSuccessfullyWithNoMovies() throws Exception {
+        List<String> pages = Collections.synchronizedList(new ArrayList<>());
+        restartWithSources(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getRequestUrl().encodedPath();
+                if ("detail".equals(request.getRequestUrl().queryParameter("ac"))) pages.add(path);
+                if ("/primary/".equals(path)) return new MockResponse().setBody("{\"list\":[]}");
+                return homeMovies();
+            }
+        }, "primary", "working");
+        RecyclerView grid = controller.get().findViewById(R.id.home_grid);
+        await(() -> grid.getAdapter().getItemCount() == 1);
+        Movie shown = (Movie) ((PosterGridAdapter) grid.getAdapter()).entries().get(0).payload;
+        assertEquals("working", shown.apiLineId);
+        assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
+        assertEquals(Arrays.asList("/primary/", "/working/"), new ArrayList<>(pages));
+    }
+
+    @Test public void hotCardsArePagedAndOpenedUsingTheSelectedVideoSource() throws Exception {
+        List<String> lookups = Collections.synchronizedList(new ArrayList<>());
+        List<Integer> offsets = Collections.synchronizedList(new ArrayList<>());
+        restartWithSources(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                String title = request.getRequestUrl().queryParameter("wd");
+                if (title == null) return homeMovies();
+                lookups.add(request.getRequestUrl().encodedPath() + title);
+                return new MockResponse().setBody("{\"list\":["
+                        + "{\"vod_id\":4,\"type_id\":1,\"vod_name\":\"热播剧续集\",\"vod_year\":\"2025\"},"
+                        + "{\"vod_id\":8,\"type_id\":1,\"vod_name\":\"热播剧\",\"vod_year\":\"2003\"},"
+                        + "{\"vod_id\":9,\"type_id\":1,\"vod_name\":\"热播剧\",\"vod_year\":\"2025\"}]}");
+            }
+        }, "primary");
+        ((LocalApplication) TvBoxApp.get()).configureHotFeed(new DoubanClient() {
+            @Override public DoubanHotResponseDto recentHot(String category, int start, int limit, CancelScope scope) {
+                assertEquals(CATEGORY_TV, category);
+                offsets.add(start);
+                String item = start == 0
+                        ? "{\"id\":\"a\",\"title\":\"热播剧\",\"rating\":{\"value\":8.5},\"card_subtitle\":\"2025 / 剧情\"}"
+                        : "{\"id\":\"b\",\"title\":\"第二页剧集\"}";
+                return new com.google.gson.Gson().fromJson("{\"total\":21,\"items\":[" + item + "]}", DoubanHotResponseDto.class);
+            }
+        });
+
+        clickHomeTab("douban-hot");
+        RecyclerView grid = controller.get().findViewById(R.id.home_grid);
+        PosterGridAdapter posters = (PosterGridAdapter) grid.getAdapter();
+        await(() -> posters.indexOfKey("douban-hot|a") == 0);
+        grid.measure(View.MeasureSpec.makeMeasureSpec(1200, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(700, View.MeasureSpec.EXACTLY));
+        grid.layout(0, 0, 1200, 700);
+        await(() -> posters.getItemCount() == 2);
+        assertEquals(Arrays.asList(0, 20), new ArrayList<>(offsets));
+        assertTrue(posters.entries().get(0).subtitle.contains("8.5"));
+        assertTrue(lookups.isEmpty());
+
+        View card = grid.findViewHolderForAdapterPosition(0).itemView;
+        assertTrue(card.requestFocus());
+        assertTrue(card.performClick());
+        org.robolectric.shadows.ShadowActivity activity = Shadows.shadowOf(controller.get());
+        await(() -> activity.peekNextStartedActivityForResult() != null);
+        android.content.Intent detail = activity.getNextStartedActivityForResult().intent;
+        assertEquals("9", detail.getStringExtra(DetailActivity.EXTRA_MOVIE_ID));
+        assertEquals("primary", detail.getStringExtra(DetailActivity.EXTRA_API_ID));
+        assertEquals(Collections.singletonList("/primary/热播剧"), new ArrayList<>(lookups));
+    }
+
+    @Test public void hotFeedFailureReturnsToTheAvailableSource() throws Exception {
+        restartWithSources(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) { return homeMovies(); }
+        }, "primary");
+        ((LocalApplication) TvBoxApp.get()).configureHotFeed(new DoubanClient() {
+            @Override public DoubanHotResponseDto recentHot(String category, int start, int limit, CancelScope scope)
+                    throws java.io.IOException {
+                throw new java.io.IOException("offline");
+            }
+        });
+        clickHomeTab("douban-hot");
+        android.widget.TextView status = controller.get().findViewById(R.id.home_status);
+        PosterGridAdapter posters = (PosterGridAdapter) ((RecyclerView) controller.get().findViewById(R.id.home_grid)).getAdapter();
+        await(() -> posters.getItemCount() == 1 && status.getText().toString().contains("热播暂不可用"));
+        assertTrue(posters.entries().get(0).payload instanceof Movie);
+        ChipAdapter chips = (ChipAdapter) ((RecyclerView) controller.get().findViewById(R.id.home_tabs)).getAdapter();
+        assertTrue(chips.chips().get(chips.indexOf("all")).selected);
+        assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
+    }
+
     @Test public void homeExhaustsBackupsOnceAndRetryPrefersTheDefaultAgain() throws Exception {
         AtomicBoolean primaryRecovered = new AtomicBoolean();
         List<String> pages = Collections.synchronizedList(new ArrayList<String>());
@@ -155,7 +256,9 @@ public class NavigationStateTest {
             @Override public MockResponse dispatch(RecordedRequest request) {
                 String path = request.getRequestUrl().encodedPath();
                 if ("detail".equals(request.getRequestUrl().queryParameter("ac"))) pages.add(path);
-                if ("/primary/".equals(path) && primaryRecovered.get()) return homeMovies();
+                if ("/primary/".equals(path)) {
+                    return primaryRecovered.get() ? homeMovies() : new MockResponse().setBody("{\"list\":[]}");
+                }
                 return new MockResponse().setResponseCode(503);
             }
         }, "primary", "backup");
@@ -188,11 +291,13 @@ public class NavigationStateTest {
         assertEquals(View.VISIBLE, section.getVisibility());
         PosterEntry first = ((PosterGridAdapter) row.getAdapter()).entries().get(0);
         assertEquals("old-source|item-0", first.key);
-        assertEquals("第3集 · 30%", first.subtitle);
+        assertEquals("第3集 · 剩余 2 分钟", first.badge);
         row.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
         row.layout(0, 0, 1000, 100);
         View card = row.findViewHolderForAdapterPosition(0).itemView;
+        android.widget.ProgressBar progress = card.findViewById(R.id.poster_progress);
+        assertEquals(30, progress.getProgress());
         assertTrue(card.requestFocus());
         assertEquals(R.id.nav_history, card.getNextFocusUpId());
         card.performClick();
@@ -203,6 +308,140 @@ public class NavigationStateTest {
         assertEquals("old-source", history.apiLineId);
         assertEquals(2, history.episodeIndex);
         assertEquals(30000, history.position);
+    }
+
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
+    public void browsingHomeCollapsesTheHeaderAndRestoresItAtTheTop() throws Exception {
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        View header = activity.findViewById(R.id.home_browse_header);
+        View navigation = activity.findViewById(R.id.nav_bar);
+        View latest = activity.findViewById(R.id.home_section_title);
+        View resume = activity.findViewById(R.id.home_continue_section);
+        RecyclerView list = activity.findViewById(R.id.home_grid);
+        int originalHeight = list.getHeight();
+
+        list.scrollBy(0, 240);
+        await(() -> header.getVisibility() == View.GONE && navigation.getVisibility() == View.GONE);
+        layoutHomeViewport(activity);
+        assertFalse(resume.isShown());
+        assertTrue(latest.isShown());
+        assertTrue(list.getHeight() > originalHeight);
+        assertEquals(36, list.getAdapter().getItemCount());
+
+        list.scrollBy(0, -2000);
+        await(() -> header.getVisibility() == View.VISIBLE && navigation.getVisibility() == View.VISIBLE);
+        assertTrue(resume.isShown());
+        layoutHomeViewport(activity);
+
+        list.scrollBy(0, 180);
+        await(() -> navigation.getVisibility() == View.GONE);
+        activity.selectTab(MainActivity.Tab.SEARCH, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertEquals(View.VISIBLE, navigation.getVisibility());
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertEquals(View.GONE, navigation.getVisibility());
+
+        list.scrollToPosition(0);
+        layoutHomeViewport(activity);
+        assertTrue(list.findViewHolderForAdapterPosition(0).itemView.requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_history);
+        assertEquals(View.VISIBLE, header.getVisibility());
+        assertTrue(resume.isShown());
+    }
+
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
+    public void homeKeepsItsViewportUntilTheReturnGestureFinishes() throws Exception {
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        RecyclerView list = activity.findViewById(R.id.home_grid);
+        View header = activity.findViewById(R.id.home_browse_header);
+        View navigation = activity.findViewById(R.id.nav_bar);
+
+        list.scrollBy(0, 180);
+        await(() -> header.getVisibility() == View.GONE);
+        layoutHomeViewport(activity);
+        int collapsedTop = list.getTop();
+
+        long start = android.os.SystemClock.uptimeMillis();
+        sendHomeTouch(list, start, start, MotionEvent.ACTION_DOWN, 60);
+        sendHomeTouch(list, start, start + 100, MotionEvent.ACTION_MOVE, 130);
+        assertEquals(RecyclerView.SCROLL_STATE_DRAGGING, list.getScrollState());
+        list.scrollBy(0, -2000);
+        assertFalse(list.canScrollVertically(-1));
+        Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+        layoutHomeViewport(activity);
+        assertEquals(View.GONE, header.getVisibility());
+        assertEquals(collapsedTop, list.getTop());
+
+        sendHomeTouch(list, start, start + 300, MotionEvent.ACTION_UP, 130);
+        await(() -> header.getVisibility() == View.VISIBLE && navigation.getVisibility() == View.VISIBLE);
+        layoutHomeViewport(activity);
+        assertFalse(list.canScrollVertically(-1));
+        assertTrue(activity.findViewById(R.id.home_continue_section).isShown());
+    }
+
+    private static void sendHomeTouch(RecyclerView list, long start, long time, int action, float y) {
+        MotionEvent event = MotionEvent.obtain(start, time, action, 100, y, 0);
+        try {
+            list.onTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
+    }
+
+    @Test @Config(sdk = 28, qualifiers = "w960dp-h540dp-land")
+    public void cinemaCollapsesItsHeroAndResumeSectionWhileKeepingItsRailUsable() throws Exception {
+        TvBoxApp.get().settings().setTheme(SettingsRepository.THEME_CINEMA);
+        startScrollableHome();
+        MainActivity activity = controller.get();
+        RecyclerView list = activity.findViewById(R.id.home_grid);
+        View header = activity.findViewById(R.id.home_browse_header);
+        assertTrue(activity.findViewById(R.id.home_hero).isShown());
+        list.scrollBy(0, 180);
+        await(() -> header.getVisibility() == View.GONE);
+        assertFalse(activity.findViewById(R.id.home_hero).isShown());
+        assertFalse(activity.findViewById(R.id.home_continue_section).isShown());
+        assertTrue(activity.findViewById(R.id.cinema_nav_history).isShown());
+        layoutHomeViewport(activity);
+
+        list.scrollBy(0, -2000);
+        await(() -> header.getVisibility() == View.VISIBLE);
+        assertTrue(activity.findViewById(R.id.home_hero).isShown());
+        assertTrue(activity.findViewById(R.id.home_continue_section).isShown());
+    }
+
+    private void startScrollableHome() throws Exception {
+        List<String> movies = new ArrayList<>();
+        for (int i = 1; i <= 36; i++) {
+            movies.add("{\"vod_id\":" + i + ",\"type_id\":7,\"vod_name\":\"影片 " + i + "\"}");
+        }
+        String response = "{\"page\":1,\"pagecount\":1,\"total\":36,"
+                + "\"class\":[{\"type_id\":7,\"type_name\":\"Films\"}],"
+                + "\"list\":[" + android.text.TextUtils.join(",", movies) + "]}";
+        restartWithSources(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(response);
+            }
+        }, "primary");
+        MainActivity activity = controller.get();
+        View resume = activity.findViewById(R.id.home_continue_section);
+        RecyclerView list = activity.findViewById(R.id.home_grid);
+        HomeFragment home = (HomeFragment) activity.getSupportFragmentManager().findFragmentByTag("HOME");
+        ((LocalApplication) RuntimeEnvironment.getApplication()).historyItems =
+                Collections.singletonList(historyItem("resume", 30000));
+        home.onHistoryChanged();
+        await(() -> list.getAdapter().getItemCount() == 36 && resume.getVisibility() == View.VISIBLE);
+        layoutHomeViewport(activity);
+        assertTrue(list.findViewHolderForAdapterPosition(0).itemView.requestFocus());
+    }
+
+    private static void layoutHomeViewport(MainActivity activity) {
+        View decor = activity.getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, 960, 540);
     }
 
     private static WatchHistoryItem historyItem(String id, long position) {
@@ -330,16 +569,11 @@ public class NavigationStateTest {
     }
 
     @Test public void activityRecreationRestoresSelectedSourceCategory() throws Exception {
-        RecyclerView tabs = controller.get().findViewById(R.id.home_tabs);
-        await(() -> tabs.getAdapter().getItemCount() == 2);
-        tabs.measure(android.view.View.MeasureSpec.makeMeasureSpec(1200, 1073741824),
-                android.view.View.MeasureSpec.makeMeasureSpec(100, 1073741824));
-        tabs.layout(0, 0, 1200, 100);
-        tabs.findViewHolderForAdapterPosition(1).itemView.performClick();
+        clickHomeTab("1");
         Bundle saved = new Bundle(); controller.saveInstanceState(saved).pause().stop().destroy();
         controller = Robolectric.buildActivity(MainActivity.class).create(saved).start().resume().visible();
         RecyclerView restored = controller.get().findViewById(R.id.home_tabs);
-        await(() -> restored.getAdapter().getItemCount() == 2);
+        await(() -> ((ChipAdapter) restored.getAdapter()).indexOf("1") >= 0);
         ChipAdapter chips = (ChipAdapter) restored.getAdapter();
         assertTrue(chips.chips().get(chips.indexOf("1")).selected);
         assertFalse(chips.chips().get(chips.indexOf("all")).selected);
@@ -370,7 +604,7 @@ public class NavigationStateTest {
         assertTrue(settings.findViewById(R.id.settings_ai_key).isFocusable());
     }
 
-    @Test @Config(sdk = {16, 19, 23, 28})
+    @Test @Config(sdk = {16, 19, 23, 28}, qualifiers = "w500dp-h360dp-land")
     public void settingsRemoteFocusFollowsVisibleRowsAndDoesNotJumpByGeometry() {
         controller.get().selectTab(MainActivity.Tab.SETTINGS, true);
         controller.get().getSupportFragmentManager().executePendingTransactions();
@@ -379,27 +613,50 @@ public class NavigationStateTest {
         assertNotNull(settings);
 
         assertTrue(settings.findViewById(R.id.settings_font).requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_theme);
+        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_theme);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_provider);
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_api_manage);
-        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api_qr);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_provider);
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_api_qr);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_provider);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_key);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_qr);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
-        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_stats);
-        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_stats_clear);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_update_action);
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_stats_clear);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_check_toggle);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_check_toggle);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_update_action);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_update_action);
+        assertTrue(settings.findViewById(R.id.settings_update_action).getContentDescription()
+                .toString().endsWith("v" + com.tvbox.android44.BuildConfig.VERSION_NAME));
+        assertFalse(settings.findViewById(R.id.settings_update_action).getContentDescription()
+                .toString().contains("内部版本"));
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
+    public void wideSettingsMovesWithinColumnsAndOnlyCrossesWithHorizontalKeys() {
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        android.widget.LinearLayout columns = activity.findViewById(R.id.settings_columns);
+        assertEquals(android.widget.LinearLayout.HORIZONTAL, columns.getOrientation());
+        columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.AT_MOST));
+        columns.layout(0, 0, 900, columns.getMeasuredHeight());
+        assertTrue(activity.findViewById(R.id.settings_theme).requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_theme);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
+        assertTrue(activity.findViewById(R.id.settings_stats_clear).requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
     }
 
     private void direction(int code, int target) {
@@ -408,6 +665,61 @@ public class NavigationStateTest {
                 controller.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code)));
         controller.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
         assertTrue(controller.get().findViewById(target).hasFocus());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void firstBenchmarkRecommendsFastestAndSettingsRescanOnlySavesOnConfirmation() throws Exception {
+        restartWithSources(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                String path = request.getRequestUrl().encodedPath();
+                if ("list".equals(request.getRequestUrl().queryParameter("ac"))) {
+                    return new MockResponse().setBody("{\"class\":[{\"type_id\":7,\"type_name\":\"Films\"}]}");
+                }
+                if ("/empty/".equals(path)) return new MockResponse().setBody("{\"list\":[]}");
+                MockResponse result = homeMovies();
+                return "/slow/".equals(path) ? result.setBodyDelay(420, TimeUnit.MILLISECONDS) : result;
+            }
+        }, "slow", "empty", "fast");
+        MainActivity activity = controller.get();
+        SettingsRepository settings = TvBoxApp.get().settings();
+        settings.setCurrentApi("slow");
+        org.robolectric.util.ReflectionHelpers.setField(activity, "catalogCheckedForOnboarding", true);
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "maybeOfferHomeSourcePicker");
+        android.app.Dialog first = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotNull(first);
+        android.widget.ListView list = first.findViewById(R.id.source_picker_list);
+        View progress = first.findViewById(R.id.source_picker_progress);
+        assertEquals(View.VISIBLE, progress.getVisibility());
+        await(() -> progress.getVisibility() == View.GONE);
+        assertTrue(list.hasFocus());
+        assertEquals("fast", ((ApiLine) list.getAdapter().getItem(0)).id);
+        assertEquals("empty", ((ApiLine) list.getAdapter().getItem(2)).id);
+        assertTrue(settings.isPreferredApi("slow"));
+        first.findViewById(R.id.source_picker_back).performClick();
+        await(settings::isHomeSourcePromptHandled);
+        assertTrue(settings.isPreferredApi("slow"));
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "maybeOfferHomeSourcePicker");
+        assertFalse(first.isShowing());
+        assertSame(first, org.robolectric.shadows.ShadowDialog.getLatestDialog());
+
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View source = activity.findViewById(R.id.settings_api);
+        source.performClick();
+        android.app.Dialog picker = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(first, picker);
+        View secondProgress = picker.findViewById(R.id.source_picker_progress);
+        assertEquals(View.GONE, secondProgress.getVisibility());
+        picker.findViewById(R.id.source_picker_scan).performClick();
+        assertEquals(View.VISIBLE, secondProgress.getVisibility());
+        await(() -> secondProgress.getVisibility() == View.GONE);
+        android.widget.ListView ranked = picker.findViewById(R.id.source_picker_list);
+        assertEquals("fast", ((ApiLine) ranked.getAdapter().getItem(0)).id);
+        assertTrue(settings.isPreferredApi("slow"));
+        View fastestRow = ranked.getAdapter().getView(0, null, ranked);
+        ranked.performItemClick(fastestRow, 0, ranked.getAdapter().getItemId(0));
+        await(() -> settings.isPreferredApi("fast"));
+        assertTrue(source.hasFocus());
     }
 
     @Test public void focusedSearchEditorReceivesDigitsAndShortcutsDoNotRepeat() {

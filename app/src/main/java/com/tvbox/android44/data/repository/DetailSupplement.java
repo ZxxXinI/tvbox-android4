@@ -9,6 +9,8 @@ import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
 import com.tvbox.android44.domain.model.PlaySource;
+import com.tvbox.android44.domain.model.WatchHistoryItem;
+import com.tvbox.android44.domain.playback.PlaybackSelection;
 import com.tvbox.android44.domain.parser.NameNormalizer;
 
 import java.util.ArrayList;
@@ -46,23 +48,32 @@ public class DetailSupplement {
         this.settings = settings;
     }
 
-    public Handle start(final Movie mainDetail, final Listener listener) {
+    public Handle start(Movie mainDetail, Listener listener) {
+        return start(mainDetail, null, listener);
+    }
+
+    public Handle startForResume(Movie mainDetail, WatchHistoryItem saved, Listener listener) {
+        return start(mainDetail, saved, listener);
+    }
+
+    private Handle start(final Movie mainDetail, final WatchHistoryItem saved, final Listener listener) {
         final CancelScope scope = new CancelScope();
         final List<Future<?>> futures = new ArrayList<Future<?>>();
         final AtomicInteger completed = new AtomicInteger();
         long now = System.currentTimeMillis();
 
+        List<ApiLine> sources = settings.allApis();
         ApiLine main = null;
-        for (ApiLine l : settings.allApis()) {
+        for (ApiLine l : sources) {
             if (l.id.equals(mainDetail.apiLineId)) {
                 main = l;
                 break;
             }
         }
         List<ApiLine> candidates = new ArrayList<ApiLine>();
-        if (main != null) {
-            for (ApiLine l : settings.allApis()) {
-                if (l.id.equals(main.id) || repo.isCoolingDown(l.id, now)) {
+        if (main != null || saved != null) {
+            for (ApiLine l : sources) {
+                if ((main != null && l.id.equals(main.id)) || (saved == null && repo.isCoolingDown(l, now))) {
                     continue;
                 }
                 candidates.add(l);
@@ -91,7 +102,7 @@ public class DetailSupplement {
                     }
                     try {
                         if (!scope.isCancelled()) {
-                            supplementOne(line, mainDetail, scope, listener);
+                            supplementOne(line, mainDetail, saved, scope, listener);
                         }
                     } finally {
                         slots.release();
@@ -115,52 +126,61 @@ public class DetailSupplement {
         return new Handle(scope, futures);
     }
 
-    private void supplementOne(ApiLine line, final Movie mainDetail, CancelScope scope,
+    private void supplementOne(ApiLine line, final Movie mainDetail, WatchHistoryItem saved,
+                               CancelScope scope,
                                final Listener listener) {
         long deadline = System.currentTimeMillis() + AppConstants.DETAIL_SUPPLEMENT_TIMEOUT_MS;
         // 1) 按片名搜索
         long remain = deadline - System.currentTimeMillis();
         if (remain <= 0) {
-            repo.markCooldown(line.id, System.currentTimeMillis());
+            repo.markCooldown(line, System.currentTimeMillis());
             return;
         }
-        Result<PagedMovies> sr = repo.searchSync(line, mainDetail.name, 1, scope, remain);
+        Result<PagedMovies> sr = saved == null ? repo.searchSync(line, mainDetail.name, 1, scope, remain)
+                : repo.searchSync(line, mainDetail.name, 1, scope, remain, true);
         if (scope.isCancelled()) {
             return;
         }
         if (!sr.isSuccess() || sr.data() == null || sr.data().movies.isEmpty()) {
-            repo.markCooldown(line.id, System.currentTimeMillis());
+            if (saved == null) repo.markCooldown(line, System.currentTimeMillis());
             return;
         }
-        // 2) 最匹配候选（规范化片名相等优先，其次包含 + 年份辅助）
-        Movie best = bestMatch(mainDetail, sr.data().movies);
-        if (best == null) {
-            repo.markCooldown(line.id, System.currentTimeMillis());
+        Movie best = saved == null ? bestMatch(mainDetail, sr.data().movies)
+                : bestResumeMatch(mainDetail, sr.data().movies);
+        if (best == null || best.id == null || best.id.isEmpty()) {
+            if (saved == null) repo.markCooldown(line, System.currentTimeMillis());
             return;
         }
         // 3) 取详情
         remain = deadline - System.currentTimeMillis();
         if (remain <= 0) {
-            repo.markCooldown(line.id, System.currentTimeMillis());
+            repo.markCooldown(line, System.currentTimeMillis());
             return;
         }
         try {
             com.tvbox.android44.data.remote.dto.VodResponseDto dto =
                     new com.tvbox.android44.data.remote.MacCmsClient().query(
-                            line.baseUrl, null, null, best.id, 0, remain, scope);
+                            line, null, null, best.id, 0, remain, scope);
             if (dto.list != null && !dto.list.isEmpty()) {
                 Movie rich = com.tvbox.android44.data.remote.MacCmsMapper.toMovie(
                         line, dto.list.get(0), true);
+                if (rich != null && saved != null) {
+                    if (!sameResumeMovie(mainDetail, rich)) return;
+                    java.util.Iterator<PlaySource> lines = rich.playSources.iterator();
+                    while (lines.hasNext()) {
+                        if (PlaybackSelection.matchingResumeEpisode(lines.next(), saved) < 0) lines.remove();
+                    }
+                }
                 if (rich != null && !rich.playSources.isEmpty()) {
                     appendLines(mainDetail, rich, scope, listener);
-                    MultiSourceSearch.stats(line.id).lastSuccessAt = System.currentTimeMillis();
+                    MultiSourceSearch.stats(line.requestKey()).lastSuccessAt = System.currentTimeMillis();
                 }
             }
         } catch (Exception e) {
             if (scope.isCancelled()) {
                 return;
             }
-            repo.markCooldown(line.id, System.currentTimeMillis());
+            repo.markCooldown(line, System.currentTimeMillis());
         }
     }
 
@@ -228,6 +248,34 @@ public class DetailSupplement {
             }
         }
         return equal != null ? equal : contains;
+    }
+
+    public static boolean sameResumeMovie(Movie target, Movie candidate) {
+        String name = NameNormalizer.normalize(target.name);
+        String year = NameNormalizer.normalizeYear(target.year);
+        String candidateYear = NameNormalizer.normalizeYear(candidate.year);
+        return !name.isEmpty() && name.equals(NameNormalizer.normalize(candidate.name))
+                && (year.isEmpty() || candidateYear.isEmpty() || year.equals(candidateYear));
+    }
+
+    static Movie bestResumeMatch(Movie target, List<Movie> candidates) {
+        Movie best = null;
+        int bestScore = -1;
+        boolean ambiguous = false;
+        String year = NameNormalizer.normalizeYear(target.year);
+        for (Movie candidate : candidates) {
+            if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                    || !sameResumeMovie(target, candidate)) continue;
+            int score = !year.isEmpty() && year.equals(NameNormalizer.normalizeYear(candidate.year)) ? 1 : 0;
+            if (score > bestScore) {
+                best = candidate;
+                bestScore = score;
+                ambiguous = false;
+            } else if (score == bestScore && !best.id.equals(candidate.id)) {
+                ambiguous = true;
+            }
+        }
+        return ambiguous ? null : best;
     }
 
     public static final class Handle {

@@ -49,7 +49,7 @@ public class RecommendRepository {
         final String model = config.model;
         final String key = config.key;
         final CancelScope scope = new CancelScope();
-        if (provider == null || key.isEmpty() || model.isEmpty()) {
+        if (!config.isReady()) {
             deliver(scope, cb, new Result.Failure<List<AiRecommendItem>>(
                     ErrorKind.PERMISSION, "请先在设置中配置 AI 提供方、模型和 API Key", null));
             return new Handle(scope, null);

@@ -54,6 +54,14 @@ public final class OtaManifestParser {
         if (apkUrl == null || apkUrl.host().isEmpty()) {
             throw new ManifestException("apkUrl 非法");
         }
+        if (root.has("apkFallbackUrl")) {
+            u.apkFallbackUrl = optString(root, "apkFallbackUrl");
+            okhttp3.HttpUrl fallback = okhttp3.HttpUrl.parse(u.apkFallbackUrl);
+            if (fallback == null || !fallback.isHttps()
+                    || !fallback.username().isEmpty() || !fallback.password().isEmpty()) {
+                throw new ManifestException("apkFallbackUrl 非法");
+            }
+        }
         u.apkSha256 = optString(root, "apkSha256").toLowerCase(java.util.Locale.ROOT);
         if (!u.apkSha256.matches("[0-9a-f]{64}")) {
             throw new ManifestException("apkSha256 必须为 64 位 SHA-256");

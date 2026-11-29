@@ -14,6 +14,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -27,6 +28,8 @@ import androidx.fragment.app.Fragment;
 
 import com.tvbox.android44.BuildConfig;
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
+import com.tvbox.android44.feature.player.PlayerOptionsDialog;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.FocusUtils;
 import com.tvbox.android44.common.Result;
@@ -38,6 +41,7 @@ import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.AiProvider;
 import com.tvbox.android44.domain.model.AppUpdate;
 import com.tvbox.android44.domain.model.LineHealth;
+import com.tvbox.android44.feature.main.MainActivity;
 
 import java.io.File;
 import java.net.InetAddress;
@@ -46,7 +50,7 @@ import java.util.List;
 
 /**
  * 设置页（文档 09 §1/§6/§9）：
- * - 主题/字体改动后 recreate 全局生效；视频源切换清空仓库缓存并重建页面。
+ * - 主题/字体重建后全局生效；切换视频源时刷新首页。
  * - 自定义接口：名称/URL 校验 + 轻量列表请求测试，测试失败需二次确认才保存。
  * - API Key 只显示掩码，明文仅经扫码会话写入。
  * - 扫码会话只在弹窗期间运行，关闭/停止即释放端口；关闭后焦点回到入口按钮。
@@ -56,29 +60,30 @@ import java.util.List;
 public class SettingsFragment extends Fragment {
 
     private static final int REQUEST_SAVE_APK_STORAGE = 4107;
-    private static final String STATE_REMOTE_COLUMNS = "remote_columns";
-    private static final int[][] REMOTE_ROWS = {
-            {R.id.settings_theme, R.id.settings_font},
-            {R.id.settings_api},
-            {R.id.settings_api_manage, R.id.settings_api_qr},
-            {R.id.settings_ai_provider},
-            {R.id.settings_ai_key},
-            {R.id.settings_ai_qr},
-            {R.id.settings_auto_line, R.id.settings_stats, R.id.settings_stats_clear},
-            {R.id.settings_check_toggle, R.id.settings_update_action}
+    private static final int[] LEFT_ROWS = {
+            R.id.settings_theme, R.id.settings_font, R.id.settings_auto_line,
+            R.id.settings_intro_skip, R.id.settings_stats, R.id.settings_stats_clear
     };
-    private int[] remoteColumns = {-1, -1, -1, -1, -1, -1, -1, -1};
+    private static final int[] RIGHT_ROWS = {
+            R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr,
+            R.id.settings_ai_provider, R.id.settings_ai_key, R.id.settings_ai_qr,
+            R.id.settings_check_toggle, R.id.settings_update_action
+    };
+    private boolean twoColumns;
+    private int previousCrossingFrom;
+    private int previousCrossingTo;
 
-    private TextView btnTheme;
-    private TextView btnFont;
-    private TextView btnApi;
-    private TextView btnAiProvider;
-    private TextView btnAiKey;
-    private TextView btnAiQr;
-    private TextView btnAutoLine;
-    private TextView btnCheckToggle;
-    private TextView btnUpdateAction;
-    private TextView versionView;
+    private SettingsRow btnTheme;
+    private SettingsRow btnFont;
+    private SettingsRow btnApi;
+    private SettingsRow btnAiProvider;
+    private SettingsRow btnAiKey;
+    private SettingsRow btnAiQr;
+    private SettingsRow btnAutoLine;
+    private SettingsRow btnIntroSkip;
+    private android.app.Dialog introDialog;
+    private SettingsRow btnCheckToggle;
+    private SettingsRow btnUpdateAction;
     private TextView otaStatus;
     private ProgressBar otaProgress;
     private TextView btnIptv;
@@ -86,6 +91,7 @@ public class SettingsFragment extends Fragment {
 
     private ConfigHttpServer configServer;
     private AlertDialog qrDialog;
+    private HomeSourcePicker sourcePicker;
     private View qrReturnTo;
     private UpdateRepository.CheckHandle updateHandle;
     private File downloadedApk;
@@ -99,9 +105,24 @@ public class SettingsFragment extends Fragment {
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
         final int generation = ++viewGeneration;
-        int[] savedColumns = savedInstanceState == null ? null : savedInstanceState.getIntArray(STATE_REMOTE_COLUMNS);
-        if (savedColumns != null && savedColumns.length == REMOTE_ROWS.length) remoteColumns = savedColumns.clone();
         View root = inflater.inflate(R.layout.fragment_settings, container, false);
+        twoColumns = getResources().getBoolean(R.bool.settings_two_columns);
+        if (twoColumns) {
+            LinearLayout columns = root.findViewById(R.id.settings_columns);
+            columns.setOrientation(LinearLayout.HORIZONTAL);
+            View left = root.findViewById(R.id.settings_left_column);
+            View right = root.findViewById(R.id.settings_right_column);
+            left.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            LinearLayout.LayoutParams rightParams = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            rightParams.leftMargin = Math.round(16 * getResources().getDisplayMetrics().density);
+            right.setLayoutParams(rightParams);
+        }
+        TextView back = root.findViewById(R.id.settings_back_home);
+        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
+        back.setContentDescription(getString(R.string.settings_back_home));
+        back.setOnClickListener(view -> requireActivity().onBackPressed());
+        ((TextView) root.findViewById(R.id.settings_header_version))
+                .setText(getString(R.string.tv_release_version, BuildConfig.VERSION_NAME));
         btnTheme = root.findViewById(R.id.settings_theme);
         btnFont = root.findViewById(R.id.settings_font);
         btnApi = root.findViewById(R.id.settings_api);
@@ -109,9 +130,17 @@ public class SettingsFragment extends Fragment {
         btnAiKey = root.findViewById(R.id.settings_ai_key);
         btnAiQr = root.findViewById(R.id.settings_ai_qr);
         btnAutoLine = root.findViewById(R.id.settings_auto_line);
+        btnIntroSkip = root.findViewById(R.id.settings_intro_skip);
+        btnIntroSkip.setOnClickListener(v -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            introDialog = PlayerOptionsDialog.editDefaultIntro(requireActivity(), settings.defaultIntroSeconds(), seconds -> {
+                settings.setDefaultIntroSeconds(seconds);
+                if (getView() != null) refresh();
+            });
+            introDialog.setOnDismissListener(dialog -> introDialog = null);
+        });
         btnCheckToggle = root.findViewById(R.id.settings_check_toggle);
         btnUpdateAction = root.findViewById(R.id.settings_update_action);
-        versionView = root.findViewById(R.id.settings_version);
         otaStatus = root.findViewById(R.id.settings_ota_status);
         otaProgress = root.findViewById(R.id.settings_ota_progress);
         btnIptv = root.findViewById(R.id.settings_iptv);
@@ -250,9 +279,9 @@ public class SettingsFragment extends Fragment {
             }
         });
 
-        versionView.setText(getString(R.string.current_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE));
+        btnUpdateAction.setValue(getString(R.string.current_version, BuildConfig.VERSION_NAME));
         if (downloadedApk != null) {
-            btnUpdateAction.setText(R.string.install_update);
+            btnUpdateAction.setLabel(R.string.install_update);
         }
         refresh();
 
@@ -272,7 +301,7 @@ public class SettingsFragment extends Fragment {
         return root;
     }
 
-    /** D-pad moves by visual rows and remembers the button last used in each row. */
+    /** Vertical moves are deterministic within a column; only horizontal moves cross columns. */
     public boolean handleDirectionKey(KeyEvent event, View focused) {
         View root = getView();
         if (event.getAction() != KeyEvent.ACTION_DOWN || focused == null || root == null
@@ -282,37 +311,74 @@ public class SettingsFragment extends Fragment {
         if (!vertical && code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
 
         if (focused.getId() == R.id.nav_settings && code == KeyEvent.KEYCODE_DPAD_DOWN) {
-            focusRemoteRow(root, 0, 0);
+            requestRemoteFocus(root, R.id.settings_back_home);
             return true;
         }
         int step = code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-        for (int row = 0; row < REMOTE_ROWS.length; row++) {
-            int[] buttons = REMOTE_ROWS[row];
-            for (int column = 0; column < buttons.length; column++) {
-                if (buttons[column] != focused.getId()) continue;
-                remoteColumns[row] = column;
-                if (vertical) {
-                    int target = row + step;
-                    if (target < 0) root.getRootView().findViewById(R.id.nav_settings).requestFocus();
-                    else if (target < REMOTE_ROWS.length) focusRemoteRow(root, target, column);
-                } else {
-                    for (int target = column + step; target >= 0 && target < buttons.length; target += step) {
-                        if (requestRemoteFocus(root, buttons[target])) break;
-                    }
-                }
-                return true;
-            }
+        int id = focused.getId();
+        if (id == R.id.settings_back_home) {
+            if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                View nav = root.getRootView().findViewById(R.id.nav_settings);
+                if (nav != null) nav.requestFocus();
+            } else if (code == KeyEvent.KEYCODE_DPAD_DOWN) requestRemoteFocus(root, LEFT_ROWS[0]);
+            return true;
         }
-        return false;
+        int index = indexOf(LEFT_ROWS, id);
+        boolean left = index >= 0;
+        if (!left) index = indexOf(RIGHT_ROWS, id);
+        if (index < 0) return false;
+        int[] rows = left ? LEFT_ROWS : RIGHT_ROWS;
+        if (vertical) {
+            previousCrossingTo = View.NO_ID;
+            for (int i = index + step; i >= 0 && i < rows.length; i += step) {
+                if (requestRemoteFocus(root, rows[i])) return true;
+            }
+            if (!twoColumns && left && step > 0) {
+                for (int target : RIGHT_ROWS) if (requestRemoteFocus(root, target)) return true;
+            } else if (!twoColumns && !left && step < 0) {
+                for (int i = LEFT_ROWS.length - 1; i >= 0; i--) {
+                    if (requestRemoteFocus(root, LEFT_ROWS[i])) return true;
+                }
+            }
+            if (step < 0) requestRemoteFocus(root, R.id.settings_back_home);
+        } else if (twoColumns && (left ? step > 0 : step < 0)) {
+            crossColumns(root, focused, left ? RIGHT_ROWS : LEFT_ROWS);
+        }
+        return true;
     }
 
-    private void focusRemoteRow(View root, int row, int fromColumn) {
-        int[] buttons = REMOTE_ROWS[row];
-        int preferred = remoteColumns[row] >= 0 ? remoteColumns[row] : fromColumn;
-        if (requestRemoteFocus(root, buttons[Math.min(preferred, buttons.length - 1)])) return;
-        for (int button : buttons) {
-            if (requestRemoteFocus(root, button)) return;
+    private static int indexOf(int[] rows, int id) {
+        for (int i = 0; i < rows.length; i++) if (rows[i] == id) return i;
+        return -1;
+    }
+
+    private void crossColumns(View root, View focused, int[] targets) {
+        int target = View.NO_ID;
+        if (focused.getId() == previousCrossingTo && indexOf(targets, previousCrossingFrom) >= 0
+                && requestRemoteFocus(root, previousCrossingFrom)) {
+            target = previousCrossingFrom;
+        } else {
+            int best = Integer.MAX_VALUE;
+            int center = rowCenter(focused);
+            for (int id : targets) {
+                View row = root.findViewById(id);
+                if (row == null || !row.isEnabled() || row.getVisibility() != View.VISIBLE) continue;
+                int distance = Math.abs(rowCenter(row) - center);
+                if (distance < best) {
+                    target = id;
+                    best = distance;
+                }
+            }
+            if (target == View.NO_ID || !requestRemoteFocus(root, target)) return;
         }
+        previousCrossingFrom = focused.getId();
+        previousCrossingTo = target;
+    }
+
+    private static int rowCenter(View row) {
+        int[] location = new int[2];
+        row.getLocationInWindow(location);
+        return location[1] + row.getHeight() / 2;
     }
 
     private boolean requestRemoteFocus(View root, int id) {
@@ -321,24 +387,20 @@ public class SettingsFragment extends Fragment {
                 && button.isEnabled() && button.requestFocus();
     }
 
-    @Override public void onSaveInstanceState(@NonNull Bundle outState) {
-        super.onSaveInstanceState(outState);
-        outState.putIntArray(STATE_REMOTE_COLUMNS, remoteColumns.clone());
-    }
-
     private void refresh() {
         SettingsRepository s = TvBoxApp.get().settings();
-        btnTheme.setText(getString(R.string.theme_label, getString(SettingsRepository.THEME_CINEMA.equals(s.theme())
-                ? R.string.theme_cinema : R.string.theme_default)));
+        btnTheme.setValue(getString(SettingsRepository.THEME_CINEMA.equals(s.theme())
+                ? R.string.theme_cinema : R.string.theme_default));
         String font = s.fontScale();
-        btnFont.setText(getString(R.string.font_label, getString(SettingsRepository.FONT_LARGE.equals(font) ? R.string.font_large
-                : (SettingsRepository.FONT_XLARGE.equals(font) ? R.string.font_xlarge : R.string.font_normal))));
-        btnApi.setText(getString(R.string.current_source_label, s.currentApi().name));
+        btnFont.setValue(getString(SettingsRepository.FONT_LARGE.equals(font) ? R.string.font_large
+                : (SettingsRepository.FONT_XLARGE.equals(font) ? R.string.font_xlarge : R.string.font_normal)));
+        btnApi.setValue(s.currentApi().name);
         AiProvider provider = s.aiProvider();
-        btnAiProvider.setText(getString(R.string.ai_provider_label, provider == null ? getString(R.string.not_selected) : provider.name));
-        btnAiKey.setText(getString(R.string.api_key_label, SettingsRepository.maskKey(s.aiApiKey())));
-        btnAutoLine.setText(getString(R.string.auto_line_label, getString(s.autoLineSwitch() ? R.string.enabled : R.string.disabled)));
-        btnCheckToggle.setText(getString(R.string.startup_update_label, getString(s.checkUpdateOnStart() ? R.string.enabled : R.string.disabled)));
+        btnAiProvider.setValue(provider == null ? getString(R.string.not_selected) : provider.name);
+        btnAiKey.setValue(SettingsRepository.maskKey(s.aiApiKey()));
+        btnAutoLine.setValue(getString(s.autoLineSwitch() ? R.string.enabled : R.string.disabled));
+        btnIntroSkip.setValue(PlayerOptionsDialog.introLabel(requireContext(), s.defaultIntroSeconds()));
+        btnCheckToggle.setValue(getString(s.checkUpdateOnStart() ? R.string.enabled : R.string.disabled));
         btnIptv.setText(getString(R.string.iptv_url_label, s.iptvUrl()));
         btnPlatform.setText(getString(R.string.platform_url_label, s.platformLiveUrl()));
     }
@@ -386,32 +448,23 @@ public class SettingsFragment extends Fragment {
     // ===== 视频源 =====
 
     private void pickApi() {
-        final List<ApiLine> apis = TvBoxApp.get().settings().allApis();
-        List<String> names = new ArrayList<String>();
-        int checked = 0;
-        String currentId = TvBoxApp.get().settings().currentApi().id;
-        for (int i = 0; i < apis.size(); i++) {
-            ApiLine a = apis.get(i);
-            names.add(a.name + (a.builtIn ? "" : "（自定义）"));
-            if (a.id.equals(currentId)) {
-                checked = i;
-            }
-        }
-        TvDialogs.singleChoice(getActivity(), "选择视频源", names, checked,
-                new TvDialogs.ChoiceListener() {
-                    @Override
-                    public void onChoice(int index) {
-                        ApiLine picked = apis.get(index);
-                        if (picked.id.equals(TvBoxApp.get().settings().currentApi().id)) {
-                            return;
-                        }
-                        TvBoxApp.get().settings().setCurrentApi(picked.id);
-                        // 首页等页面持有旧数据，清缓存后重建保证立即生效
-                        TvBoxApp.get().movies().invalidateAll();
-                        refresh();
-                        recreateActivity();
-                    }
-                });
+        if (sourcePicker != null) return;
+        refresh();
+        SettingsRepository settings = TvBoxApp.get().settings();
+        sourcePicker = new HomeSourcePicker(requireActivity(), settings.allApis(), settings.currentApi(), false, selected -> {
+            sourcePicker = null;
+            if (getView() == null || isHidden() || !(getActivity() instanceof MainActivity)) return;
+            if (selected != null) ((MainActivity) requireActivity()).chooseHomeSource(selected);
+            refresh();
+            btnApi.requestFocus();
+        });
+        sourcePicker.show(false);
+    }
+
+    private void closeSourcePicker() {
+        HomeSourcePicker picker = sourcePicker;
+        sourcePicker = null;
+        if (picker != null) picker.close();
     }
 
     private void manageCustomApis() {
@@ -463,12 +516,23 @@ public class SettingsFragment extends Fragment {
                 checked = i;
             }
         }
+        names.add(getString(R.string.ai_custom_provider));
+        if (AiProvider.CUSTOM_ID.equals(currentId)) checked = providers.size();
         final int finalChecked = Math.max(0, checked);
         TvDialogs.singleChoice(getActivity(), "AI 提供方", names, finalChecked,
                 new TvDialogs.ChoiceListener() {
                     @Override
                     public void onChoice(int index) {
                         SettingsRepository s = TvBoxApp.get().settings();
+                        if (index == providers.size()) {
+                            if (s.customAiProvider() != null) {
+                                s.setAiProvider(AiProvider.CUSTOM_ID);
+                                refresh();
+                            } else {
+                                showQrDialog(ConfigHttpServer.Mode.AI, btnAiProvider);
+                            }
+                            return;
+                        }
                         AiProvider picked = providers.get(index);
                         s.setAiProvider(picked.id);
                         if (s.aiModel().isEmpty()) {
@@ -555,6 +619,9 @@ public class SettingsFragment extends Fragment {
 
     @Override public void onViewCreated(@NonNull View view, @Nullable Bundle state) {
         super.onViewCreated(view, state);
+        TvBoxApp.get().sourceCatalog().whenCacheLoaded(() -> {
+            if (getView() == view) refresh();
+        });
         if (pendingStartupUpdate != null) offerStartupUpdate(pendingStartupUpdate);
     }
 
@@ -573,7 +640,7 @@ public class SettingsFragment extends Fragment {
     private void checkUpdate() {
         if (updateHandle != null) updateHandle.cancel();
         setOtaStatus("正在检查更新…", true);
-        btnUpdateAction.setText(R.string.checking_update);
+        btnUpdateAction.setLabel(R.string.checking_update);
         updateHandle = TvBoxApp.get().updates().check(new UpdateRepository.CheckCallback() {
             @Override
             public void onResult(Result<AppUpdate> result) {
@@ -582,11 +649,11 @@ public class SettingsFragment extends Fragment {
                 }
                 if (result.isSuccess() && result.data() != null) {
                     setOtaStatus(null, false);
-                    btnUpdateAction.setText(R.string.check_update);
+                    btnUpdateAction.setLabel(R.string.check_update);
                     confirmUpdate(result.data());
                     return;
                 }
-                btnUpdateAction.setText(R.string.check_update);
+                btnUpdateAction.setLabel(R.string.check_update);
                 String message = result.asFailure() != null
                         ? result.asFailure().userMessage : "检查失败";
                 // 手动检查失败显示明确错误（含“已是最新版本”提示），无需常驻状态行
@@ -599,7 +666,7 @@ public class SettingsFragment extends Fragment {
     private void confirmUpdate(final AppUpdate update) {
         StringBuilder message = new StringBuilder();
         message.append("发现新版本 v").append(update.versionName)
-                .append("（内部版本 ").append(update.versionCode).append("）\n");
+                .append('\n');
         if (update.apkSize > 0) {
             message.append("大小：").append(Formatter.formatFileSize(getActivity(),
                     update.apkSize)).append('\n');
@@ -622,7 +689,7 @@ public class SettingsFragment extends Fragment {
 
     private void downloadUpdate(final AppUpdate update) {
         downloading = true;
-        btnUpdateAction.setText(R.string.downloading_update);
+        btnUpdateAction.setLabel(R.string.downloading_update);
         otaProgress.setIndeterminate(update.apkSize <= 0);
         otaProgress.setProgress(0);
         otaProgress.setVisibility(View.VISIBLE);
@@ -656,12 +723,12 @@ public class SettingsFragment extends Fragment {
                         otaProgress.setVisibility(View.GONE);
                         if (result.isSuccess() && result.data() != null) {
                             downloadedApk = result.data();
-                            btnUpdateAction.setText(R.string.install_update);
+                            btnUpdateAction.setLabel(R.string.install_update);
                             setOtaStatus("下载完成，校验通过，等待安装", false);
                             installApk();
                             return;
                         }
-                        btnUpdateAction.setText(R.string.check_update);
+                        btnUpdateAction.setLabel(R.string.check_update);
                         if (result.isCancelled()) {
                             setOtaStatus(null, false);
                         } else {
@@ -676,7 +743,7 @@ public class SettingsFragment extends Fragment {
     private void installApk() {
         if (downloadedApk == null || !downloadedApk.exists()) {
             downloadedApk = null;
-            btnUpdateAction.setText(R.string.check_update);
+            btnUpdateAction.setLabel(R.string.check_update);
             toast("安装包不存在，请重新检查更新");
             return;
         }
@@ -937,7 +1004,7 @@ public class SettingsFragment extends Fragment {
         boolean saved;
         if (session.mode() == ConfigHttpServer.Mode.AI) {
             saved = s.saveAiConfiguration(orEmpty(fields.get("provider")),
-                    orEmpty(fields.get("model")), orEmpty(fields.get("apiKey")));
+                    orEmpty(fields.get("apiBase")), orEmpty(fields.get("model")), orEmpty(fields.get("apiKey")));
         } else {
             String name = orEmpty(fields.get("name"));
             String url = orEmpty(fields.get("baseUrl"));
@@ -1032,6 +1099,8 @@ public class SettingsFragment extends Fragment {
 
     @Override
     public void onStop() {
+        if (introDialog != null) introDialog.dismiss();
+        closeSourcePicker();
         // Activity 不可见时必须释放配置会话（文档 09 §5）
         stopConfigServer();
         if (qrDialog != null && qrDialog.isShowing()) {
@@ -1043,7 +1112,10 @@ public class SettingsFragment extends Fragment {
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
+        if (hidden && introDialog != null) introDialog.dismiss();
+        if (!hidden && getView() != null) refresh();
         if (hidden) {
+            closeSourcePicker();
             stopConfigServer();
             if (qrDialog != null && qrDialog.isShowing()) qrDialog.dismiss();
             cancelUpdateWork();
@@ -1057,12 +1129,14 @@ public class SettingsFragment extends Fragment {
         if (getView() != null) {
             otaProgress.setVisibility(View.GONE);
             setOtaStatus(null, false);
-            btnUpdateAction.setText(downloadedApk == null ? R.string.check_update : R.string.install_update);
+            btnUpdateAction.setLabel(downloadedApk == null ? R.string.check_update : R.string.install_update);
         }
     }
 
     @Override
     public void onDestroyView() {
+        if (introDialog != null) introDialog.dismiss();
+        closeSourcePicker();
         ++viewGeneration;
         if (updateHandle != null) {
             updateHandle.cancel();

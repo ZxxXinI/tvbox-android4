@@ -25,14 +25,18 @@ import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.SimpleExoPlayer;
 import com.google.android.exoplayer2.source.MediaSource;
 import com.google.android.exoplayer2.trackselection.DefaultTrackSelector;
+import com.google.android.exoplayer2.ui.AspectRatioFrameLayout;
 import com.google.android.exoplayer2.ui.PlayerView;
 import com.google.android.exoplayer2.upstream.DataSource;
 import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.tvbox.android44.R;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.Result;
+import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.repository.MovieRepository;
+import com.tvbox.android44.data.repository.DetailSupplement;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.LineHealth;
@@ -67,6 +71,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private static final int MSG_SAVE_HISTORY = 1;
     private static final int MSG_UPDATE_TIME = 2;
+    private static final String STATE_INTRO_PENDING = "introPending";
+    private static final int[] PICTURE_LABELS = {
+            R.string.player_picture_fit, R.string.player_picture_zoom, R.string.player_picture_fill
+    };
+    private static final int[] RESIZE_MODES = {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+            AspectRatioFrameLayout.RESIZE_MODE_FILL
+    };
 
     public static void startForResult(android.app.Activity from, String apiId, String movieId,
                                       String lineId, int episodeIndex) {
@@ -105,6 +117,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private PlayerView playerView;
     private ExoPlayer player;
     private PlayerControllerView controller;
+    private PlayerOptionsDialog optionsDialog;
+    private boolean introPending;
     private ProgressBar buffering;
     private TextView hint;
     private View errorOverlay;
@@ -117,6 +131,12 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private long resumePosition;
     private String fallbackUrl;
     private WatchHistoryItem resumeHistory;
+    private boolean historyPlayback;
+    private DetailSupplement.Handle resumeSearch;
+    private boolean resumeSearchFinished;
+    private boolean waitingForResume;
+    private boolean resumePlayWhenReady = true;
+    private WatchHistoryItem recoveryTarget;
     private VodMediaSources mediaSources;
     private boolean mediaHls;
     private boolean mediaFallbackUsed;
@@ -170,16 +190,23 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         resumePosition = getIntent().getLongExtra(EXTRA_RESUME_POSITION, 0);
         fallbackUrl = getIntent().getStringExtra(EXTRA_FALLBACK_URL);
         resumeHistory = (WatchHistoryItem) getIntent().getSerializableExtra(EXTRA_HISTORY_ITEM);
+        historyPlayback = resumeHistory != null;
         if (savedInstanceState != null) {
             restoringSession = true;
-            resumeHistory = (WatchHistoryItem) savedInstanceState.getSerializable(EXTRA_HISTORY_ITEM);
-            if (resumeHistory != null) {
+            WatchHistoryItem snapshot = (WatchHistoryItem) savedInstanceState.getSerializable(EXTRA_HISTORY_ITEM);
+            if (snapshot != null) {
+                resumeHistory = snapshot;
                 lineId = resumeHistory.lineId; episodeIndex = resumeHistory.episodeIndex;
                 resumePosition = resumeHistory.position;
+                fallbackUrl = resumeHistory.episodeUrl;
             }
         }
 
+        introPending = savedInstanceState == null ? resumeHistory == null && resumePosition == 0
+                : savedInstanceState.getBoolean(STATE_INTRO_PENDING);
+
         playerView = findViewById(R.id.player_view);
+        applyPictureMode(TvBoxApp.get().settings().pictureMode());
         buffering = findViewById(R.id.player_buffering);
         hint = findViewById(R.id.player_hint);
         errorOverlay = findViewById(R.id.player_error);
@@ -187,6 +214,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         playerView.setUseController(false);
         playerView.requestFocus();
 
+        TextView touchBack = findViewById(R.id.player_touch_back);
+        TvUi.leadingIcon(touchBack, R.drawable.tv_ic_back);
+        touchBack.setOnClickListener(view -> finish());
         controller = new PlayerControllerView(findViewById(R.id.player_controller), new PlayerControllerView.Listener() {
             @Override
             public void onTogglePlay() {
@@ -209,18 +239,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
 
             @Override
-            public void onChangeLine() {
-                manualChangeLine();
-            }
-
-            @Override
-            public void onExit() {
-                finish();
+            public void onOpenSettings() {
+                openPlaybackOptions();
             }
 
             @Override
             public void onSeekTo(int progressPercent) {
                 if (player != null && player.getDuration() > 0) {
+                    introPending = false;
                     player.seekTo(player.getDuration() * progressPercent / 1000);
                     judger.onSeekPerformed();
                 }
@@ -284,6 +310,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             @Override
             public void onHorizontalDragEnd() {
                 if (seekTargetFromDrag >= 0 && player != null) {
+                    introPending = false;
                     player.seekTo(seekTargetFromDrag);
                     judger.onSeekPerformed();
                     hideHint();
@@ -330,7 +357,21 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             public void onClick(View v) {
                 errorOverlay.setVisibility(View.GONE);
                 triedLines.clear();
-                startPlayback();
+                if (recoveryTarget != null) {
+                    WatchHistoryItem retry = recoveryTarget;
+                    cancelResumeSearch();
+                    resumeHistory = retry;
+                    resumePosition = retry.position;
+                    fallbackUrl = retry.episodeUrl;
+                    currentSource = null;
+                    currentEpisode = null;
+                    movie = null;
+                    usingLastUrl = false;
+                    readyRecorded = false;
+                    loadDetailAndPlay();
+                } else {
+                    startPlayback();
+                }
             }
         });
         findViewById(R.id.player_error_back).setOnClickListener(new View.OnClickListener() {
@@ -341,7 +382,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         });
 
         if (getIntent().getBooleanExtra(EXTRA_USE_LAST_URL, false)) tryFallbackUrl();
-        else loadDetailAndPlay();
+        else TvBoxApp.get().sourceCatalog().whenCacheLoaded(() -> {
+            if (!isFinishing() && !isActivityDestroyed()) loadDetailAndPlay();
+        });
     }
 
     protected long playbackTime() { return android.os.SystemClock.elapsedRealtime(); }
@@ -352,7 +395,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         buffering.setVisibility(View.VISIBLE);
         ApiLine api = findApi(apiId);
         if (api == null) {
-            showError("视频接口不可用");
+            if (resumeHistory != null) tryFallbackUrl();
+            else showError(getString(R.string.source_unavailable_search));
             return;
         }
         detailRequest = TvBoxApp.get().movies().fetchDetail(api, movieId,
@@ -363,8 +407,15 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                             return;
                         }
                         if (result.isSuccess() && result.data() != null) {
-                            movie = result.data();
-                            resolveLineAndEpisode();
+                            movie = playbackCopy(result.data());
+                            if (historyPlayback && resumeHistory.movieName != null
+                                    && !resumeHistory.movieName.trim().isEmpty()
+                                    && !DetailSupplement.sameResumeMovie(historyMovie(resumeHistory), movie)) {
+                                movie = null;
+                                tryFallbackUrl();
+                            } else {
+                                resolveLineAndEpisode();
+                            }
                         } else {
                             tryFallbackUrl();
                         }
@@ -378,11 +429,14 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             usingLastUrl = true;
             if (lineId == null || lineId.isEmpty()) lineId = "history";
             showHint(getString(R.string.player_fallback_hint));
-            movie = new Movie(movieId, apiId, resumeHistory == null ? "" : resumeHistory.apiLineName,
-                    resumeHistory == null || resumeHistory.movieName == null ? getString(R.string.history_playback) : resumeHistory.movieName);
+            Movie previousDetail = movie;
+            movie = resumeHistory == null
+                    ? new Movie(movieId, apiId, "", getString(R.string.history_playback))
+                    : historyMovie(resumeHistory);
+            if (previousDetail != null && (movie.year == null || movie.year.isEmpty())) {
+                movie.year = previousDetail.year;
+            }
             if (resumeHistory != null) {
-                movie.posterUrl = resumeHistory.posterUrl; movie.typeName = resumeHistory.typeName;
-                movie.remarks = resumeHistory.remarks;
                 if (resumeHistory.duration > 0 && resumePosition >= resumeHistory.duration * AppConstants.HISTORY_END_RESTART_RATIO) resumePosition = 0;
             }
             currentSource = new PlaySource(lineId, resumeHistory == null ? getString(R.string.history_line) : resumeHistory.lineName,
@@ -393,9 +447,33 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             movie.playSources.add(currentSource);
             episodeIndex = 0;
             startPlayback();
+        } else if (historyPlayback) {
+            waitingForResume = true;
+            recoverHistory();
         } else {
-            showError("影片详情加载失败，请返回重试");
+            showError(getString(R.string.source_unavailable_search));
         }
+    }
+
+    private Movie historyMovie(WatchHistoryItem item) {
+        Movie result = new Movie(movieId, apiId, item.apiLineName,
+                item.movieName == null ? getString(R.string.history_playback) : item.movieName);
+        result.year = item.movieYear;
+        result.posterUrl = item.posterUrl;
+        result.typeName = item.typeName;
+        result.remarks = item.remarks;
+        return result;
+    }
+
+    private static Movie playbackCopy(Movie source) {
+        Movie result = new Movie(source.id, source.apiLineId, source.apiLineName, source.name);
+        result.year = source.year;
+        result.typeName = source.typeName;
+        result.remarks = source.remarks;
+        result.posterUrl = source.posterUrl;
+        result.playSources.addAll(source.playSources);
+        result.availableSourceIds.addAll(source.availableSourceIds);
+        return result;
     }
 
     private void resolveLineAndEpisode() {
@@ -405,15 +483,94 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             selection.lineId = lineId; selection.episodeIndex = episodeIndex;
             selection.position = resumePosition;
         }
-        PlaybackSelection resolved = PlaybackSelection.resolve(movie, selection, resumeHistory != null && !restoringSession);
+        PlaybackSelection resolved = historyPlayback
+                ? PlaybackSelection.resume(movie, selection, triedLines, !restoringSession)
+                : PlaybackSelection.resolve(movie, selection, resumeHistory != null && !restoringSession);
         if (resolved == null) {
-            showError("没有可播放的线路");
+            if (historyPlayback) tryFallbackUrl();
+            else showError("没有可播放的线路");
             return;
         }
-        currentSource = resolved.source; lineId = currentSource.lineId;
-        episodeIndex = resolved.episodeIndex; resumePosition = resolved.position;
+        playSelection(resolved, true);
+    }
+
+    private void playSelection(PlaybackSelection selection, boolean playWhenReady) {
+        currentSource = selection.source;
+        lineId = currentSource.lineId;
+        episodeIndex = selection.episodeIndex;
+        resumePosition = selection.position;
         currentEpisode = currentSource.episodes.get(episodeIndex);
-        startPlayback();
+        usingLastUrl = false;
+        errorOverlay.setVisibility(View.GONE);
+        startPlayback(playWhenReady);
+    }
+
+    private void recoverHistory() {
+        if (stopped || isFinishing() || isActivityDestroyed()) return;
+        if (recoveryTarget == null) {
+            recoveryTarget = currentEpisode == null ? new WatchHistoryItem(resumeHistory) : buildHistoryItem();
+            if (currentEpisode != null && !readyRecorded) {
+                recoveryTarget.position = Math.max(resumePosition, recoveryTarget.position);
+            }
+            resumePlayWhenReady = player == null ? resumeWhenVisible : player.getPlayWhenReady();
+        }
+        if (movie == null) movie = historyMovie(recoveryTarget);
+        waitingForResume = true;
+        if (tryResumeAlternative()) return;
+        saveHistory();
+        releasePlayer();
+        readyRecorded = false;
+        if (resumeSearchFinished) {
+            waitingForResume = false;
+            showError(getString(R.string.player_resume_not_found));
+        } else {
+            showHint(getString(R.string.player_resume_searching));
+            buffering.setVisibility(View.VISIBLE);
+            if (resumeSearch == null) startResumeSearch();
+        }
+    }
+
+    private void startResumeSearch() {
+        if (recoveryTarget.movieName == null || recoveryTarget.movieName.trim().isEmpty()) {
+            resumeSearchFinished = true;
+            waitingForResume = false;
+            showError(getString(R.string.player_resume_not_found));
+            return;
+        }
+        resumeSearch = TvBoxApp.get().supplement().startForResume(movie, recoveryTarget,
+                new DetailSupplement.Listener() {
+                    @Override public void onLineAppended(Movie detail, int count) {
+                        if (waitingForResume && !stopped) tryResumeAlternative();
+                    }
+
+                    @Override public void onProgress(int completed, int total) { }
+
+                    @Override public void onDone() {
+                        resumeSearch = null;
+                        resumeSearchFinished = true;
+                        if (waitingForResume && !stopped) {
+                            waitingForResume = false;
+                            showError(getString(R.string.player_resume_not_found));
+                        }
+                    }
+                });
+    }
+
+    private boolean tryResumeAlternative() {
+        PlaybackSelection selection = PlaybackSelection.resume(movie, recoveryTarget, triedLines, false);
+        if (selection == null) return false;
+        waitingForResume = false;
+        showHint(getString(R.string.player_resume_switched, selection.source.sourceName));
+        playSelection(selection, resumePlayWhenReady);
+        return true;
+    }
+
+    private void cancelResumeSearch() {
+        if (resumeSearch != null) resumeSearch.cancel();
+        resumeSearch = null;
+        resumeSearchFinished = false;
+        waitingForResume = false;
+        recoveryTarget = null;
     }
 
     private PlaySource findSource(String id) {
@@ -468,13 +625,15 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buffering.setVisibility(View.VISIBLE);
         int displayEpisode = usingLastUrl && resumeHistory != null ? resumeHistory.episodeIndex : episodeIndex;
-        controller.setTitles(movie.name,
-                currentSource.sourceName + "·" + currentSource.lineName
-                        + " · 第" + (displayEpisode + 1) + "集 " + currentEpisode.title);
+        controller.setTitles(getString(R.string.tv_player_title, movie.name, displayEpisode + 1),
+                getString(R.string.tv_player_line, currentSource.sourceName));
+        updateIntroLabel();
         controller.setSpeedLabel(AppConstants.SPEED_SEQUENCE[speedIndex]);
-        controller.show();
-        if (controllerWasShown) controller.focusCurrentControl();
-        else controller.focusPlayToggle();
+        if (optionsDialog == null) {
+            controller.show();
+            if (controllerWasShown) controller.focusCurrentControl();
+            else controller.focusPlayToggle();
+        }
         handler.removeMessages(MSG_UPDATE_TIME);
         handler.sendEmptyMessage(MSG_UPDATE_TIME);
     }
@@ -512,6 +671,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 buffering.setVisibility(View.GONE);
                 if (!readyRecorded) {
                     readyRecorded = true;
+                    if (!waitingForResume) recoveryTarget = null;
+                    applyIntroOnce();
                     recordSuccessOnce();
                     scheduleHistorySave();
                     if (resumePosition > 0) {
@@ -532,7 +693,15 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             case Player.STATE_ENDED:
                 buffering.setVisibility(View.GONE);
                 judger.reset();
-                onEpisodeEnded();
+                if (historyPlayback && !readyRecorded) {
+                    if (TvBoxApp.get().settings().autoLineSwitch()) {
+                        autoSwitchLine(getString(R.string.player_resume_searching));
+                    } else {
+                        showError(getString(R.string.player_resume_not_found));
+                    }
+                } else {
+                    onEpisodeEnded();
+                }
                 break;
             default:
                 break;
@@ -627,34 +796,21 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     }
                 }, now, -1);
         if (next == null) {
-            showError(getString(R.string.player_no_matching_line));
+            if (historyPlayback) recoverHistory();
+            else showError(getString(R.string.player_no_matching_line));
             return;
         }
         switchToLine(next, message);
     }
 
-    private void manualChangeLine() {
-        if (movie == null) {
-            return;
-        }
-        // 手动换线：按当前顺序取下一条（含冷却的也允许手动尝试）
-        int idx = -1;
-        for (int i = 0; i < movie.playSources.size(); i++) {
-            if (movie.playSources.get(i).lineId.equals(lineId)) {
-                idx = i;
-                break;
-            }
-        }
-        if (movie.playSources.size() <= 1) {
-            showHint(getString(R.string.player_no_other_line));
-            return;
-        }
-        PlaySource next = movie.playSources.get((idx + 1) % movie.playSources.size());
-        switchToLine(next, "已切换到 " + next.sourceName + "·" + next.lineName);
-    }
-
     private int matchingEpisodeIndex(PlaySource source) {
         if (currentEpisode == null) return -1;
+        if (historyPlayback) {
+            WatchHistoryItem episode = new WatchHistoryItem();
+            episode.episodeTitle = currentEpisode.title;
+            episode.episodeUrl = currentEpisode.url;
+            return PlaybackSelection.matchingResumeEpisode(source, episode);
+        }
         String url = currentEpisode.url;
         String title = currentEpisode.title == null ? "" : currentEpisode.title.trim();
         int titleMatch = -1;
@@ -683,6 +839,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         saveHistory();
         lineId = next.lineId;
         currentSource = next;
+        usingLastUrl = false;
         episodeIndex = matchedIndex >= 0 ? matchedIndex : Math.max(0, Math.min(episodeIndex, next.episodes.size() - 1));
         currentEpisode = next.episodes.get(episodeIndex);
         resumePosition = matchedIndex >= 0 ? Math.max(0, position) : 0;
@@ -690,6 +847,18 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         startPlayback(playWhenReady);
         showHint(matchedIndex >= 0 ? message : getString(R.string.player_line_episode_unmatched,
                 next.sourceName + "·" + next.lineName, currentEpisode.title));
+    }
+
+    private void applyIntroOnce() {
+        if (!introPending) return;
+        introPending = false;
+        long skipTo = TvBoxApp.get().settings().introSeconds(apiId, movieId) * 1000L;
+        if (skipTo > 0 && player.isCurrentWindowSeekable()
+                && player.getDuration() > skipTo && player.getCurrentPosition() < skipTo) {
+            judger.onSeekPerformed();
+            player.seekTo(skipTo);
+            showHint(getString(R.string.player_intro_skipped, PlayerControllerView.formatTime(skipTo)));
+        }
     }
 
     private void switchEpisode(int newIndex) {
@@ -705,9 +874,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             return;
         }
         if (player == null || player.getPlaybackState() != Player.STATE_ENDED) saveHistory();
+        cancelResumeSearch();
         episodeIndex = newIndex;
         currentEpisode = currentSource.episodes.get(newIndex);
         resumePosition = 0;
+        introPending = true;
         triedLines.clear();
         startPlayback();
     }
@@ -722,6 +893,106 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             showHint(getString(R.string.player_finished));
             controller.show();
         }
+    }
+
+    private void applyPictureMode(int mode) {
+        playerView.setResizeMode(RESIZE_MODES[mode]);
+    }
+
+    private void openPlaybackOptions() {
+        if (movie == null || currentSource == null || optionsDialog != null) return;
+        PlayerOptionsDialog dialog = new PlayerOptionsDialog(this);
+        optionsDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (optionsDialog != dialog) return;
+            optionsDialog = null;
+            if (!stopped && !isFinishing() && errorOverlay.getVisibility() != View.VISIBLE) {
+                controller.show();
+                controller.focusSettings();
+            }
+        });
+        controller.hide();
+        showPlaybackOptions(dialog, 0);
+        dialog.show();
+    }
+
+    private void updateIntroLabel() {
+        int seconds = TvBoxApp.get().settings().introSeconds(apiId, movieId);
+        controller.setIntroLabel(getString(R.string.tv_player_intro, PlayerOptionsDialog.introLabel(this, seconds)));
+    }
+
+    private void showPlaybackOptions(PlayerOptionsDialog dialog, int selected) {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_picture),
+                getText(PICTURE_LABELS[settings.pictureMode()]), () -> showPictureOptions(dialog)));
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_intro),
+                PlayerOptionsDialog.introLabel(this, settings.introSeconds(apiId, movieId)),
+                () -> dialog.editIntro(settings.introSeconds(apiId, movieId), seconds -> {
+                    settings.setIntroSeconds(apiId, movieId, seconds);
+                    updateIntroLabel();
+                    showPlaybackOptions(dialog, 1);
+                }, () -> showPlaybackOptions(dialog, 1))));
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_episodes),
+                currentEpisode.title, () -> showEpisodeOptions(dialog)));
+        rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_lines),
+                lineLabel(currentSource), () -> showLineOptions(dialog)));
+        dialog.showPage(getText(R.string.player_settings_title), rows, selected, null);
+    }
+
+    private void showPictureOptions(PlayerOptionsDialog dialog) {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        int currentMode = settings.pictureMode();
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        for (int i = 0; i < PICTURE_LABELS.length; i++) {
+            final int mode = i;
+            rows.add(new PlayerOptionsDialog.Option(getText(PICTURE_LABELS[i]), currentOption(i == currentMode), () -> {
+                settings.setPictureMode(mode);
+                applyPictureMode(mode);
+                showPlaybackOptions(dialog, 0);
+            }));
+        }
+        dialog.showPage(getText(R.string.player_picture), rows, currentMode, () -> showPlaybackOptions(dialog, 0));
+    }
+
+    private void showEpisodeOptions(PlayerOptionsDialog dialog) {
+        PlaySource shownSource = currentSource;
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        for (int i = 0; i < shownSource.episodes.size(); i++) {
+            final int index = i;
+            rows.add(new PlayerOptionsDialog.Option(shownSource.episodes.get(i).title,
+                    currentOption(i == episodeIndex), () -> {
+                        dialog.dismiss();
+                        if (shownSource == currentSource && index != episodeIndex) switchEpisode(index);
+                    }));
+        }
+        dialog.showPage(getText(R.string.player_episodes), rows, episodeIndex, () -> showPlaybackOptions(dialog, 2));
+    }
+
+    private void showLineOptions(PlayerOptionsDialog dialog) {
+        Movie shownMovie = movie;
+        int selected = indexOfLine(lineId);
+        List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
+        for (PlaySource source : movie.playSources) {
+            CharSequence value = source == currentSource ? currentOption(true)
+                    : matchingEpisodeIndex(source) < 0 ? getText(R.string.player_line_restarts) : null;
+            rows.add(new PlayerOptionsDialog.Option(lineLabel(source), value, () -> {
+                dialog.dismiss();
+                if (shownMovie == movie && source != currentSource) {
+                    cancelResumeSearch();
+                    switchToLine(source, getString(R.string.player_line_selected, lineLabel(source)));
+                }
+            }));
+        }
+        dialog.showPage(getText(R.string.player_lines), rows, selected, () -> showPlaybackOptions(dialog, 3));
+    }
+
+    private CharSequence currentOption(boolean selected) {
+        return selected ? getText(R.string.player_option_current) : null;
+    }
+
+    private static String lineLabel(PlaySource source) {
+        return source.sourceName + " · " + source.lineName;
     }
 
     // ===== 控制操作 =====
@@ -744,6 +1015,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }
         long target = Math.max(0, Math.min(player.getCurrentPosition() + delta,
                 player.getDuration() - 500));
+        introPending = false;
         player.seekTo(target);
         judger.onSeekPerformed();
         showHint(getString(delta > 0 ? R.string.player_seek_forward : R.string.player_seek_backward,
@@ -921,6 +1193,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         item.apiLineId = apiId;
         item.apiLineName = currentSource != null ? currentSource.sourceName : "";
         item.movieName = movie.name;
+        item.movieYear = movie.year == null && resumeHistory != null ? resumeHistory.movieYear : movie.year;
         item.posterUrl = movie.posterUrl == null ? "" : movie.posterUrl;
         item.typeName = movie.typeName == null ? "" : movie.typeName;
         item.remarks = movie.remarks == null ? "" : movie.remarks;
@@ -1044,24 +1317,34 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     // ===== 生命周期 =====
 
     @Override public void finish() {
-        if (movie != null && currentEpisode != null) {
-            setResult(RESULT_OK, new Intent().putExtra(EXTRA_HISTORY_ITEM, buildHistoryItem()));
-        }
+        WatchHistoryItem snapshot = sessionSnapshot();
+        if (snapshot != null) setResult(RESULT_OK, new Intent().putExtra(EXTRA_HISTORY_ITEM, snapshot));
         super.finish();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
-        if (movie != null && currentEpisode != null) out.putSerializable(EXTRA_HISTORY_ITEM, buildHistoryItem());
+        out.putBoolean(STATE_INTRO_PENDING, introPending);
+        WatchHistoryItem snapshot = sessionSnapshot();
+        if (snapshot != null) out.putSerializable(EXTRA_HISTORY_ITEM, snapshot);
+    }
+
+    private WatchHistoryItem sessionSnapshot() {
+        if (recoveryTarget != null) return new WatchHistoryItem(recoveryTarget);
+        if (historyPlayback && !readyRecorded && player != null) return new WatchHistoryItem(resumeHistory);
+        return movie != null && currentEpisode != null ? buildHistoryItem() : resumeHistory;
     }
 
     @Override protected void onStart() {
         super.onStart();
+        boolean wasStopped = stopped;
         stopped = false;
-        if (player != null) {
+        if (wasStopped && waitingForResume) {
+            recoverHistory();
+        } else if (player != null) {
             handler.removeMessages(MSG_UPDATE_TIME);
             handler.sendEmptyMessage(MSG_UPDATE_TIME);
-        } else if (currentEpisode != null) {
+        } else if (currentEpisode != null && errorOverlay.getVisibility() != View.VISIBLE) {
             startPlayback(resumeWhenVisible);
         }
     }
@@ -1070,6 +1353,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     protected void onStop() {
         saveHistory();
         stopped = true;
+        if (optionsDialog != null) optionsDialog.dismiss();
+        if (resumeSearch != null) resumeSearch.cancel();
+        resumeSearch = null;
         handler.removeMessages(MSG_UPDATE_TIME);
         handler.removeMessages(MSG_SAVE_HISTORY);
         if (player != null) {
@@ -1084,6 +1370,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     @Override
     protected void onDestroy() {
         activityDestroyed = true;
+        cancelResumeSearch();
         handler.removeCallbacksAndMessages(null);
         controller.destroy();
         releasePlayer();

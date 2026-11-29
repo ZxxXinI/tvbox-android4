@@ -74,7 +74,7 @@ public class MultiSourceSearch {
         ordered.add(main);
         List<ApiLine> others = new ArrayList<ApiLine>();
         for (ApiLine l : settings.allApis()) {
-            if (l.id.equals(main.id) || repo.isCoolingDown(l.id, now)) {
+            if (l.id.equals(main.id) || repo.isCoolingDown(l, now)) {
                 continue;
             }
             others.add(l);
@@ -82,8 +82,8 @@ public class MultiSourceSearch {
         java.util.Collections.sort(others, new Comparator<ApiLine>() {
             @Override
             public int compare(ApiLine a, ApiLine b) {
-                SourceStats sa = stats(a.id);
-                SourceStats sb = stats(b.id);
+                SourceStats sa = stats(a.requestKey());
+                SourceStats sb = stats(b.requestKey());
                 int bySuccess = Long.compare(sb.lastSuccessAt, sa.lastSuccessAt);
                 if (bySuccess != 0) {
                     return bySuccess;
@@ -125,7 +125,7 @@ public class MultiSourceSearch {
                     synchronized (merged) {
                         if (scope.isCancelled()) return;
                         if (r.isSuccess() && r.data() != null) {
-                            SourceStats st = stats(line.id);
+                            SourceStats st = stats(line.requestKey());
                             st.lastSuccessAt = System.currentTimeMillis();
                             st.lastLatencyMs = latency;
                             for (Movie movie : r.data().movies) merged.add(movie, line.id.equals(main.id));

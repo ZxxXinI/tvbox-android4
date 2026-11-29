@@ -29,6 +29,21 @@ public class AiProfilesTest {
         assertEquals("old-model", settings.aiModel()); assertEquals("old-test-key", settings.aiApiKey());
         assertEquals("old-test-key", new SettingsRepository(context).aiApiKey());
     }
+    @Test public void customAiStoresCanonicalAddressAndDoesNotBorrowPresetKey() {
+        SettingsRepository settings = new SettingsRepository(context);
+        assertTrue(settings.saveAiConfiguration("deepseek", "model-d", "key-d"));
+        assertFalse(settings.saveAiConfiguration("custom", "https://user:pw@example.com/v1", "test-model", "custom-key"));
+        assertFalse(settings.saveAiConfiguration("custom", "https://example.com/v1?token=value", "test-model", "custom-key"));
+        assertEquals("deepseek", settings.aiProviderId());
+        assertTrue(settings.saveAiConfiguration("custom", "https://example.com/v1/chat/completions/", "test-model", "custom-key"));
+        assertEquals("https://example.com/v1", new SettingsRepository(context).aiProvider().apiBase);
+        settings.setAiProvider("deepseek");
+        assertEquals("key-d", settings.aiApiKey());
+        settings.setAiProvider("custom");
+        assertEquals("custom-key", settings.aiApiKey());
+        assertEquals("test-model", settings.aiModel());
+    }
+
     @Test public void completeProfilesSaveAndSwitchIndependently() {
         SettingsRepository settings = new SettingsRepository(context);
         assertTrue(settings.saveAiConfiguration("deepseek", "model-d", "key-d"));

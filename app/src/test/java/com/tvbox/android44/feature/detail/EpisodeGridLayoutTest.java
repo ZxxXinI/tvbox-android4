@@ -46,9 +46,9 @@ public class EpisodeGridLayoutTest {
         adapter.setEpisodes("line", episodes, 1);
         measure(detail, (int) (screenDp * density), (int) (540 * density));
         assertTrue(grid.getWidth() > 0);
-        assertTrue(manager.getSpanCount() >= 1 && manager.getSpanCount() <= 6);
-        assertTrue("Narrow projection screen must reduce the old six columns",
-                screenDp > 720 || manager.getSpanCount() < 6);
+        assertTrue(manager.getSpanCount() >= 1 && manager.getSpanCount() <= 8);
+        assertTrue("Narrow projection screen must reduce the grid columns",
+                screenDp > 720 || manager.getSpanCount() <= 5);
         TextView first = (TextView) grid.findViewHolderForAdapterPosition(0).itemView;
         assertTrue("Episode text must fit its actual content width",
                 first.getWidth() - first.getPaddingLeft() - first.getPaddingRight()

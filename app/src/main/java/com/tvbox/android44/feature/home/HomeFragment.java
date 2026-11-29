@@ -2,6 +2,7 @@ package com.tvbox.android44.feature.home;
 
 import android.os.Bundle;
 import android.text.format.DateUtils;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -26,16 +27,21 @@ import com.tvbox.android44.common.ui.AspectImageView;
 import com.tvbox.android44.common.ui.GridSpacingDecoration;
 import com.tvbox.android44.common.ui.PosterEntry;
 import com.tvbox.android44.common.ui.PosterGridAdapter;
+import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.local.HistoryStore;
+import com.tvbox.android44.data.remote.DoubanClient;
+import com.tvbox.android44.data.repository.DoubanRepository;
 import com.tvbox.android44.data.repository.MovieRepository;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.Category;
+import com.tvbox.android44.domain.model.DoubanHotItem;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
 import com.tvbox.android44.domain.model.PlaySource;
 import com.tvbox.android44.domain.model.WatchHistoryItem;
 import com.tvbox.android44.domain.parser.ContentFilter;
+import com.tvbox.android44.domain.parser.NameNormalizer;
 import com.tvbox.android44.feature.detail.DetailActivity;
 import com.tvbox.android44.feature.main.MainActivity;
 import com.tvbox.android44.feature.player.PlayerActivity;
@@ -46,21 +52,29 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 首页：直接使用当前视频源（线路）的分类与内容，不做豆瓣热播渲染。
+ * 首页展示当前视频源内容，并提供独立的豆瓣热播页签。
  * 「全部」= 当前来源第一页（不按分类过滤）；选择父分类后出现子分类行；
  * 滚动近底部分页追加；失败可重试。
  */
 public class HomeFragment extends Fragment implements PageFocusState.Owner, HistoryStore.Listener {
 
     private static final String ALL_ID = "all";
+    private static final String HOT_ID = "douban-hot";
     private static final int CONTINUE_WATCHING_LIMIT = 6;
 
     private StateLayout state;
     private RecyclerView tabsView;
     private RecyclerView subTabsView;
     private TextView statusView;
+    private TextView sourceStats;
+    private TextView sectionTitle;
+    private long sourceTotal;
+    private boolean cinemaLayout;
     private RecyclerView grid;
     private View continueSection;
+    private View browseHeader;
+    private boolean browseHeaderCollapsed;
+    private final Runnable syncBrowseHeader = this::syncBrowseHeaderAtRest;
     private RecyclerView continueGrid;
     private PosterGridAdapter continueAdapter;
     private PosterGridAdapter adapter;
@@ -78,45 +92,66 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private Bundle pendingFocus;
     private ApiLine preferredApi;
     private ApiLine activeApi;
+    private List<ApiLine> sourceOptions;
+    private boolean sourceReady;
+    private boolean reloadOnShow;
     private boolean categoryLoadFailed;
     private boolean pageRetry;
 
     private MovieRepository.Request movieRequest;
     private MovieRepository.Request categoryRequest;
+    private MovieRepository.Request hotLookup;
+    private DoubanRepository.RequestHandle hotRequest;
+    private String homeNotice;
 
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
-        preferredApi = TvBoxApp.get().settings().currentApi();
-        activeApi = preferredApi;
-        if (savedInstanceState != null && activeApi.id.equals(savedInstanceState.getString("api"))) {
-            selectedTab = savedInstanceState.getString("tab", ALL_ID);
-            selectedSub = savedInstanceState.getString("sub", ALL_ID);
-            restorePage = Math.max(1, Math.min(20, savedInstanceState.getInt("page", 1)));
-            pendingFocus = savedInstanceState.getBundle("focus");
-            String json = savedInstanceState.getString("categories");
-            if (json != null) {
-                try { categories = new ArrayList<Category>(java.util.Arrays.asList(
-                        new com.google.gson.Gson().fromJson(json, Category[].class))); }
-                catch (Exception ignored) { categories.clear(); }
-            }
+        boolean cinema = SettingsRepository.THEME_CINEMA.equals(TvBoxApp.get().settings().theme());
+        View root = inflater.inflate(cinema ? R.layout.layout_home_cinema : R.layout.fragment_home, container, false);
+        bindHomeViews(root, cinema);
+        return root;
+    }
+
+    private void restoreHomeState(@Nullable Bundle savedInstanceState) {
+        if (savedInstanceState == null) return;
+        boolean sameApi = activeApi.id.equals(savedInstanceState.getString("api"))
+                && (!savedInstanceState.containsKey("source_key")
+                    || activeApi.requestKey().equals(savedInstanceState.getString("source_key")));
+        String savedTab = savedInstanceState.getString("tab", ALL_ID);
+        if (!sameApi && !HOT_ID.equals(savedTab)) return;
+        selectedTab = savedTab;
+        selectedSub = savedInstanceState.getString("sub", ALL_ID);
+        restorePage = Math.max(1, Math.min(20, savedInstanceState.getInt("page", 1)));
+        pendingFocus = savedInstanceState.getBundle("focus");
+        String json = sameApi ? savedInstanceState.getString("categories") : null;
+        if (json != null) {
+            try { categories = new ArrayList<Category>(java.util.Arrays.asList(
+                    new com.google.gson.Gson().fromJson(json, Category[].class))); }
+            catch (Exception ignored) { categories.clear(); }
         }
-        boolean cinema = SettingsRepository.THEME_CINEMA.equals(
-                TvBoxApp.get().settings().theme());
-        View root = inflater.inflate(
-                cinema ? R.layout.layout_home_cinema : R.layout.fragment_home,
-                container, false);
+    }
+
+    private void bindHomeViews(View root, boolean cinema) {
+        cinemaLayout = cinema;
         state = root.findViewById(R.id.home_state);
+        browseHeader = root.findViewById(R.id.home_browse_header);
+        sourceStats = root.findViewById(R.id.home_source_stats);
+        if (sourceStats != null && getResources().getConfiguration().screenWidthDp < 640) {
+            sourceStats.setVisibility(View.GONE);
+        }
+        sectionTitle = root.findViewById(R.id.home_section_title);
+        TextView recentLabel = root.findViewById(R.id.home_recent_limit);
+        if (recentLabel != null) recentLabel.setText(getString(R.string.tv_resume_limit, CONTINUE_WATCHING_LIMIT));
         tabsView = root.findViewById(R.id.home_tabs);
         subTabsView = root.findViewById(R.id.home_sub_tabs);
         statusView = root.findViewById(R.id.home_status);
         statusView.setOnClickListener(view -> {
             if (!pageRetry || loadingMore) return;
             pageRetry = false;
-            loadingMore = true;
             renderStatus();
-            loadCategory(requestId, currentTypeIds(), page + 1, false);
+            loadNextPage();
         });
         grid = root.findViewById(R.id.home_grid);
         continueSection = root.findViewById(R.id.home_continue_section);
@@ -127,7 +162,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             Bundle bookmark = PageFocusState.capture(continueGrid);
             if (!bookmark.isEmpty()) pendingFocus = bookmark;
             PlayerActivity.startForResultWithHistory(requireActivity(), (WatchHistoryItem) entry.payload, false);
-        }, AspectImageView.RATIO_POSTER, R.layout.item_home_continue);
+        }, cinema ? AspectImageView.RATIO_POSTER : AspectImageView.RATIO_COVER,
+                cinema ? R.layout.item_home_continue_compact : R.layout.item_home_continue);
         continueGrid.setAdapter(continueAdapter);
         if (cinema) {
             bindCinemaTheme(root);
@@ -148,11 +184,20 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             public void onPosterClick(PosterEntry entry, int position) {
                 onCardClick(entry);
             }
-        });
+        }, cinema ? AspectImageView.RATIO_POSTER : 1.25f);
         grid.setAdapter(adapter);
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
-            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+            public void onScrollStateChanged(@NonNull RecyclerView list, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) scheduleBrowseHeaderSync(list);
+                else list.removeCallbacks(syncBrowseHeader);
+            }
+
+            @Override
+            public void onScrolled(@NonNull RecyclerView list, int dx, int dy) {
+                if (dy != 0 && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+                    scheduleBrowseHeaderSync(list);
+                }
                 maybeLoadMore();
             }
         });
@@ -172,18 +217,77 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         });
         subTabsView.setAdapter(subTabsAdapter);
 
-        buildTabs();
-        reload(true);
-        return root;
+    }
+
+    private void scheduleBrowseHeaderSync(RecyclerView list) {
+        list.removeCallbacks(syncBrowseHeader);
+        // Changing the viewport while dragging shifts the next touch event's local coordinates.
+        list.post(syncBrowseHeader);
+    }
+
+    private void syncBrowseHeaderAtRest() {
+        RecyclerView list = grid;
+        if (list == null || browseHeader == null || isHidden() || state.isShowingStatus()
+                || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
+        boolean collapse = list.canScrollVertically(-1);
+        if (collapse == browseHeaderCollapsed) return;
+        if (collapse) {
+            View navigation = list.getRootView().findViewById(R.id.nav_bar);
+            if (browseHeader.hasFocus() || (navigation != null && navigation.hasFocus())) {
+                // Keep remote focus inside the grid when the header disappears.
+                GridLayoutManager layout = (GridLayoutManager) list.getLayoutManager();
+                int position = layout.findFirstCompletelyVisibleItemPosition();
+                if (position == RecyclerView.NO_POSITION) position = layout.findFirstVisibleItemPosition();
+                View card = layout.findViewByPosition(position);
+                if (card == null || !card.requestFocus() || !list.canScrollVertically(-1)) return;
+            }
+        }
+        setBrowseHeaderCollapsed(collapse);
+    }
+
+    public boolean handleCollapsedHeaderUp(KeyEvent event, @Nullable View focused) {
+        if (!browseHeaderCollapsed || grid == null || focused == null || event.getKeyCode() != KeyEvent.KEYCODE_DPAD_UP
+                || event.getAction() != KeyEvent.ACTION_DOWN || isHidden()) return false;
+        RecyclerView.ViewHolder card = grid.findContainingViewHolder(focused);
+        if (card == null || card.getAdapterPosition() == RecyclerView.NO_POSITION
+                || card.getAdapterPosition() >= ((GridLayoutManager) grid.getLayoutManager()).getSpanCount()) return false;
+        setBrowseHeaderCollapsed(false);
+        if (cinemaLayout) return false;
+        View history = grid.getRootView().findViewById(R.id.nav_history);
+        return history != null && history.requestFocus();
+    }
+
+    private void setBrowseHeaderCollapsed(boolean collapsed) {
+        if (browseHeader == null) return;
+        grid.removeCallbacks(syncBrowseHeader);
+        browseHeaderCollapsed = collapsed;
+        browseHeader.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        if (getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).setHomeNavigationCollapsed(collapsed);
+        }
     }
 
     @Override public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         TvBoxApp.get().history().addListener(this);
+        state.showLoading(null);
+        TvBoxApp.get().sourceCatalog().whenCacheLoaded(() -> {
+            if (getView() != view) return;
+            preferredApi = TvBoxApp.get().settings().currentApi();
+            activeApi = preferredApi;
+            restoreHomeState(savedInstanceState);
+            sourceReady = true;
+            buildTabs();
+            reload(true);
+        });
     }
 
     @Override public void onResume() {
         super.onResume();
+        if (!isHidden()) {
+            refreshHomeSource();
+            restorePendingFocus();
+        }
         refreshContinueWatching();
     }
 
@@ -221,8 +325,10 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                     : DateUtils.formatElapsedTime(item.position / 1000);
             String title = item.movieName == null || item.movieName.isEmpty()
                     ? getString(R.string.history_playback) : item.movieName;
-            entries.add(new PosterEntry(item.key(), title,
-                    getString(R.string.home_continue_subtitle, episode, progress), item.posterUrl, item));
+            String summary = getString(R.string.home_continue_subtitle, episode,
+                    cinemaLayout ? progress : TvUi.watchProgress(requireContext(), item));
+            entries.add(new PosterEntry(item.key(), title, cinemaLayout ? summary : null,
+                    item.posterUrl, item, cinemaLayout ? null : summary));
         }
         continueAdapter.setEntries(entries);
         continueSection.setVisibility(entries.isEmpty() ? View.GONE : View.VISIBLE);
@@ -374,6 +480,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void buildTabs() {
         List<ChipAdapter.Chip> chips = new ArrayList<ChipAdapter.Chip>();
         chips.add(new ChipAdapter.Chip(ALL_ID, "全部", ALL_ID.equals(selectedTab)));
+        chips.add(new ChipAdapter.Chip(HOT_ID, getString(R.string.home_douban_hot), isHotTab()));
         for (Category c : parentCategories()) {
             // 内容过滤一致作用于分类名（解说/资讯/演员等分类不出现）
             if (ContentFilter.isBlocked(null, c.name, null)) {
@@ -397,7 +504,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private void rebuildSubTabs() {
         List<ChipAdapter.Chip> subs = new ArrayList<ChipAdapter.Chip>();
-        if (!ALL_ID.equals(selectedTab)) {
+        if (!ALL_ID.equals(selectedTab) && !isHotTab()) {
             for (Category c : categories) {
                 if (selectedTab.equals(c.parentId)) {
                     subs.add(new ChipAdapter.Chip(c.id, c.name, c.id.equals(selectedSub)));
@@ -435,10 +542,14 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     // ===== 数据加载 =====
 
     private void reload(boolean allowBackup) {
+        setBrowseHeaderCollapsed(false);
+        if (adoptLatestSource()) allowBackup = true;
+        sourceOptions = TvBoxApp.get().settings().allApis();
         cancelRequests();
         final int rid = ++requestId;
         page = 1;
         pageCount = 1;
+        sourceTotal = 0;
         loadingMore = false;
         pageRetry = false;
         categoryLoadFailed = false;
@@ -447,15 +558,76 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         state.showLoading(null);
         renderStatus();
         loadCategoryTabs();
-        loadCategory(rid, currentTypeIds(), 1, allowBackup);
+        if (isHotTab()) {
+            loadHotPage(rid, 1);
+        } else {
+            loadCategory(rid, currentTypeIds(), 1, allowBackup && ALL_ID.equals(selectedTab));
+        }
+    }
+
+    private boolean isHotTab() {
+        return HOT_ID.equals(selectedTab);
+    }
+
+    private void loadHotPage(int rid, int requestedPage) {
+        hotRequest = TvBoxApp.get().douban().hot(DoubanClient.CATEGORY_TV, requestedPage, result -> {
+            if (!isCurrentRequest(rid) || result.isCancelled()) return;
+            DoubanRepository.HotPage data = result.data();
+            if (data == null && requestedPage > 1) {
+                restorePage = 1;
+                loadingMore = false;
+                pageRetry = true;
+                renderStatus();
+                return;
+            }
+            List<PosterEntry> entries = data == null ? java.util.Collections.emptyList() : hotEntries(data.items);
+            if (requestedPage == 1 && entries.isEmpty()) {
+                homeNotice = getString(R.string.home_douban_unavailable);
+                selectedTab = ALL_ID;
+                resetSource(activeApi);
+                reload(true);
+                return;
+            }
+            page = requestedPage;
+            int previousCount = adapter.getItemCount();
+            if (requestedPage == 1) {
+                adapter.setEntries(entries);
+                state.showContent();
+                updateHeroFromEntries();
+                focusFirstPosterIfNeeded();
+            } else {
+                adapter.appendEntries(entries);
+            }
+            pageCount = data.hasMore && adapter.getItemCount() > previousCount ? page + 1 : page;
+            loadingMore = false;
+            pageRetry = false;
+            finishPage();
+        });
+    }
+
+    private List<PosterEntry> hotEntries(List<DoubanHotItem> items) {
+        List<PosterEntry> entries = new ArrayList<>();
+        Set<String> keys = new HashSet<>();
+        for (DoubanHotItem item : items) {
+            if (ContentFilter.isBlocked(item.title, item.subtitle, item.remarks)) continue;
+            String key = HOT_ID + "|" + (android.text.TextUtils.isEmpty(item.id)
+                    ? NameNormalizer.dedupeKey(item.title, item.year) : item.id);
+            if (!keys.add(key)) continue;
+            String subtitle = item.rating > 0 ? getString(R.string.home_douban_score, item.rating) : "";
+            if (!android.text.TextUtils.isEmpty(item.subtitle)) {
+                subtitle = subtitle.isEmpty() ? item.subtitle : subtitle + " · " + item.subtitle;
+            }
+            entries.add(new PosterEntry(key, item.title, subtitle, item.posterUrl, item));
+        }
+        return entries;
     }
 
     private void loadCategory(int rid, List<String> typeIds, int pageToLoad, boolean allowBackup) {
         movieRequest = TvBoxApp.get().movies().fetchByCategories(activeApi, typeIds, pageToLoad, result -> {
             if (!isCurrentRequest(rid) || result.isCancelled()) return;
             PagedMovies data = result.data();
-            if (data != null) {
-                applyPage(rid, data, pageToLoad);
+            if (data != null && (!allowBackup || !data.movies.isEmpty())) {
+                applyPage(data, pageToLoad);
                 return;
             }
             loadingMore = false;
@@ -467,19 +639,17 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             }
             if (allowBackup) {
                 List<ApiLine> backups = backupOrder();
-                if (!backups.isEmpty()) {
-                    cancelRequests();
-                    tryBackup(++requestId, backups, 0);
-                    return;
-                }
+                cancelRequests();
+                tryBackup(++requestId, backups, 0);
+                return;
             }
             String message = result.isFailure() ? result.asFailure().userMessage : getString(R.string.home_load_failed);
-            showHomeError(message, allowBackup ? this::retryHome : () -> reload(false));
+            showHomeError(message, () -> reload(false));
         });
     }
 
     private List<ApiLine> backupOrder() {
-        List<ApiLine> sources = TvBoxApp.get().settings().allApis();
+        List<ApiLine> sources = sourceOptions;
         int activeIndex = -1;
         for (int i = 0; i < sources.size(); i++) {
             if (activeApi.id.equals(sources.get(i).id)) {
@@ -489,17 +659,17 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
         List<ApiLine> backups = new ArrayList<>();
         Set<String> seenUrls = new HashSet<>();
-        seenUrls.add(activeApi.baseUrl);
+        seenUrls.addAll(activeApi.addresses());
         for (int offset = 1; offset <= sources.size(); offset++) {
             ApiLine candidate = sources.get((activeIndex + offset) % sources.size());
-            if (!activeApi.id.equals(candidate.id) && seenUrls.add(candidate.baseUrl)) backups.add(candidate);
+            if (!activeApi.id.equals(candidate.id) && seenUrls.addAll(candidate.addresses())) backups.add(candidate);
         }
         return backups;
     }
 
     private void tryBackup(int rid, List<ApiLine> backups, int index) {
         if (index == backups.size()) {
-            setStatusText(null);
+            renderStatus();
             showHomeError(getString(R.string.home_sources_unavailable), this::retryHome);
             return;
         }
@@ -508,25 +678,29 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         movieRequest = TvBoxApp.get().movies().fetchHomepageBackup(candidate, result -> {
             if (!isCurrentRequest(rid) || result.isCancelled()) return;
             PagedMovies data = result.data();
-            if (data == null || data.movies.isEmpty() || !isConfigured(candidate)) {
+            if (data == null || data.movies.isEmpty()) {
                 tryBackup(rid, backups, index + 1);
                 return;
             }
             resetSource(candidate);
-            applyPage(rid, data, 1);
+            applyPage(data, 1);
             loadCategoryTabs();
         });
     }
 
-    private void applyPage(int rid, PagedMovies data, int pageToLoad) {
+    private void applyPage(PagedMovies data, int pageToLoad) {
         page = pageToLoad;
         pageCount = data.pageCount;
+        sourceTotal = data.total;
         pageRetry = false;
         showMovies(data.movies);
+        finishPage();
+    }
+
+    private void finishPage() {
         renderStatus();
         if (page < restorePage && page < pageCount) {
-            loadingMore = true;
-            loadCategory(rid, currentTypeIds(), page + 1, false);
+            loadNextPage();
         } else {
             restorePage = 1;
             restorePendingFocus();
@@ -535,16 +709,16 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private void retryHome() {
         preferredApi = TvBoxApp.get().settings().currentApi();
-        if (!activeApi.id.equals(preferredApi.id)) resetSource(preferredApi);
+        if (!sameSource(activeApi, preferredApi)) resetSource(preferredApi);
         reload(true);
     }
 
     private void resetSource(ApiLine api) {
         activeApi = api;
         categories.clear();
-        selectedTab = ALL_ID;
+        if (!isHotTab()) selectedTab = ALL_ID;
         selectedSub = ALL_ID;
-        if (!isContinueBookmark()) pendingFocus = null;
+        if (!isHotTab() && !isContinueBookmark()) pendingFocus = null;
         restorePage = 1;
         categoryLoadFailed = false;
         buildTabs();
@@ -556,13 +730,54 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private boolean isConfigured(ApiLine source) {
         for (ApiLine line : TvBoxApp.get().settings().allApis()) {
-            if (source.id.equals(line.id) && source.baseUrl.equals(line.baseUrl)) return true;
+            if (sameSource(source, line)) return true;
         }
         return false;
     }
 
+    private boolean adoptLatestSource() {
+        ApiLine latest = TvBoxApp.get().settings().currentApi();
+        if (sameSource(preferredApi, latest) && isConfigured(activeApi)) return false;
+        preferredApi = latest;
+        resetSource(latest);
+        return true;
+    }
+
+    private static boolean sameSource(ApiLine first, ApiLine second) {
+        return first.id.equals(second.id) && first.name.equals(second.name)
+                && first.addresses().equals(second.addresses());
+    }
+
+    private void refreshHomeSource() {
+        if (!sourceReady) return;
+        if (reloadOnShow) {
+            reloadOnShow = false;
+            homeNotice = null;
+            selectedTab = ALL_ID;
+            preferredApi = TvBoxApp.get().settings().currentApi();
+            resetSource(preferredApi);
+            reload(true);
+        } else if (adoptLatestSource()) {
+            reload(true);
+        }
+    }
+
+    public void onPreferredSourceSelected() {
+        reloadOnShow = true;
+        if (!isHidden() && getView() != null) refreshHomeSource();
+    }
+
     private void renderStatus() {
-        String text = activeApi.id.equals(preferredApi.id) ? null : getString(R.string.home_using_backup, activeApi.name);
+        if (sectionTitle != null) sectionTitle.setText(isHotTab() ? R.string.tv_home_hot : R.string.tv_home_latest);
+        if (sourceStats != null) {
+            String source = isHotTab() ? getString(R.string.home_douban_hot) : activeApi.name;
+            sourceStats.setText(sourceTotal > 0 && !isHotTab()
+                    ? getString(R.string.tv_home_count, source, sourceTotal, page)
+                    : getString(R.string.tv_home_page, source, page));
+        }
+        String text = isHotTab() || activeApi.id.equals(preferredApi.id)
+                ? null : getString(R.string.home_using_backup, activeApi.name);
+        if (homeNotice != null) text = text == null ? homeNotice : text + "\n" + homeNotice;
         if (pageRetry || (categoryLoadFailed && ALL_ID.equals(selectedTab))) {
             String detail = getString(pageRetry ? R.string.home_page_retry : R.string.home_categories_failed);
             text = text == null ? detail : text + "\n" + detail;
@@ -587,7 +802,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         List<PosterEntry> entries = new ArrayList<PosterEntry>();
         for (Movie m : movies) {
             entries.add(new PosterEntry(m.apiLineId + "-" + m.id,
-                    m.name, m.remarks, m.posterUrl, m));
+                    m.name, cinemaLayout ? m.remarks : TvUi.movieMetadata(m), m.posterUrl, m,
+                    cinemaLayout ? null : m.remarks));
         }
         if (page > 1) {
             adapter.appendEntries(entries);
@@ -622,9 +838,14 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         int lastVisible = lm.findLastVisibleItemPosition();
         int total = adapter.getItemCount();
         if (total > 0 && lastVisible >= total - 6) {
-            loadingMore = true;
-            loadCategory(requestId, currentTypeIds(), page + 1, false);
+            loadNextPage();
         }
+    }
+
+    private void loadNextPage() {
+        loadingMore = true;
+        if (isHotTab()) loadHotPage(requestId, page + 1);
+        else loadCategory(requestId, currentTypeIds(), page + 1, false);
     }
 
     // ===== 交互 =====
@@ -635,6 +856,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
         restorePage = 1;
         pendingFocus = null;
+        homeNotice = null;
         selectedTab = chip.id;
         selectedSub = ALL_ID;
         tabsAdapter.setSelected(chip.id);
@@ -648,6 +870,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
         restorePage = 1;
         pendingFocus = null;
+        homeNotice = null;
         selectedSub = chip.id;
         subTabsAdapter.setSelected(chip.id);
         reload(false);
@@ -657,10 +880,37 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         if (entry.payload instanceof Movie) {
             Movie m = (Movie) entry.payload;
             DetailActivity.startForResult(getActivity(), m.apiLineId, m.id);
+        } else if (entry.payload instanceof DoubanHotItem && isHotTab()) {
+            resolveHotCard((DoubanHotItem) entry.payload);
         }
     }
 
+    private void resolveHotCard(DoubanHotItem item) {
+        if (hotLookup != null) hotLookup.cancel();
+        int rid = requestId;
+        homeNotice = getString(R.string.home_douban_resolving, item.title);
+        renderStatus();
+        hotLookup = TvBoxApp.get().movies().findMovieByTitle(activeApi, item.title, item.year, result -> {
+            if (!isCurrentRequest(rid) || isHidden() || !isHotTab()) return;
+            hotLookup = null;
+            Movie matched = result.data();
+            homeNotice = result.isFailure() ? getString(R.string.home_douban_search_failed)
+                    : matched == null ? getString(R.string.home_douban_not_found) : null;
+            renderStatus();
+            if (matched != null && getActivity() != null) {
+                Bundle bookmark = PageFocusState.capture(grid);
+                if (!bookmark.isEmpty()) pendingFocus = bookmark;
+                DetailActivity.startForResult(getActivity(), matched.apiLineId, matched.id);
+            }
+        });
+    }
+
     private void cancelRequests() {
+        if (hotRequest != null) {
+            hotRequest.cancel();
+            hotRequest = null;
+        }
+        cancelHotLookup();
         if (movieRequest != null) {
             movieRequest.cancel();
         }
@@ -669,9 +919,23 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
     }
 
+    private boolean cancelHotLookup() {
+        if (hotLookup == null) return false;
+        hotLookup.cancel();
+        hotLookup = null;
+        homeNotice = null;
+        return true;
+    }
+
+    @Override public void onPause() {
+        if (cancelHotLookup()) renderStatus();
+        super.onPause();
+    }
+
     @Override public void onSaveInstanceState(@NonNull Bundle out) {
         super.onSaveInstanceState(out);
         out.putString("api", activeApi == null ? null : activeApi.id);
+        if (activeApi != null) out.putString("source_key", activeApi.requestKey());
         out.putString("tab", selectedTab); out.putString("sub", selectedSub);
         out.putInt("page", page);
         out.putString("categories", new com.google.gson.Gson().toJson(categories));
@@ -680,7 +944,13 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     @Override public void restorePageFocus(Bundle focused) {
-        if (focused != null) pendingFocus = focused;
+        if (focused != null) {
+            pendingFocus = focused;
+            int savedList = focused.getInt("list", View.NO_ID);
+            if (savedList == R.id.home_continue_grid || savedList == R.id.home_tabs || savedList == R.id.home_sub_tabs) {
+                setBrowseHeaderCollapsed(false);
+            }
+        }
         restorePendingFocus();
     }
 
@@ -695,21 +965,23 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
+        if (hidden && grid != null) grid.removeCallbacks(syncBrowseHeader);
+        if (hidden && cancelHotLookup()) renderStatus();
         if (!hidden && getView() != null) {
             refreshContinueWatching();
-            ApiLine currentApi = TvBoxApp.get().settings().currentApi();
-            if (!currentApi.id.equals(preferredApi.id) || !isConfigured(activeApi)) {
-                preferredApi = currentApi;
-                resetSource(preferredApi);
-                reload(true);
-            } else restorePageFocus(pendingFocus);
+            refreshHomeSource();
+            setBrowseHeaderCollapsed(browseHeaderCollapsed);
+            restorePageFocus(pendingFocus);
         }
     }
 
     @Override
     public void onDestroyView() {
         ++requestId;
+        sourceReady = false;
         cancelRequests();
+        setBrowseHeaderCollapsed(false);
+        browseHeader = null;
         TvBoxApp.get().history().removeListener(this);
         super.onDestroyView();
         continueGrid = null;
