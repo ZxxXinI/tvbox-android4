@@ -1,4 +1,4 @@
-// Execute the actual generated phone page script with a small deterministic DOM/XHR harness.
+﻿// Execute the actual generated phone page script with a small deterministic DOM/XHR harness.
 const fs = require('fs');
 const vm = require('vm');
 const assert = require('assert');
@@ -8,11 +8,16 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 class Element {
   constructor(id) { this.id = id; this.options = []; this.selectedIndex = 0; this._value = ''; this.style = {}; }
   add(option) { this.options.push(option); }
+  checkValidity() {
+    if (!this.value) return !this.required;
+    try { new URL(this.value); return true; }
+    catch { return false; }
+  }
   get value() { return ['provider', 'models'].includes(this.id) ? (this.options[this.selectedIndex] || {}).value || '' : this._value; }
   set value(value) { if (['provider', 'models'].includes(this.id)) this.selectedIndex = this.options.findIndex(o => o.value === value); else this._value = value; }
 }
 const elements = {};
-for (const id of ['config', 'provider', 'key', 'base', 'models', 'fetch', 'save', 'status',
+for (const id of ['config', 'provider', 'key', 'base', 'baseHint', 'models', 'fetch', 'save', 'status',
   'manualMode', 'manual', 'manualBox', 'selected']) elements[id] = new Element(id);
 elements.config.action = 'http://192.168.1.2:9978/test-session-token';
 const requests = [];
@@ -27,7 +32,8 @@ class XHR {
 const context = { document: { getElementById: id => elements[id] }, XMLHttpRequest: XHR,
   Option: function(text, value) { this.text = text; this.value = value; }, window: {}, encodeURIComponent };
 vm.createContext(context); vm.runInContext(script, context);
-assert.deepStrictEqual(elements.provider.options.map(o => o.text), ['DeepSeek', 'Qwen', 'GLM', 'KIMI', 'MIMO']);
+assert.deepStrictEqual(elements.provider.options.map(o => o.text), ['DeepSeek', 'Qwen', 'GLM', 'KIMI', 'MIMO', '自定义 API']);
+assert.strictEqual(elements.base.readOnly, true);
 assert.strictEqual(elements.save.disabled, true);
 elements.key.value = 'test-phone-key'; elements.key.oninput(); elements.fetch.onclick();
 const old = requests[0];
@@ -58,6 +64,23 @@ assert.strictEqual(elements.selected.value, 'custom-text-model');
 elements.key.value = 'test-invalid-key'; elements.key.oninput(); elements.fetch.onclick();
 requests[3].reply(200, {source: 'error', models: [], message: 'key invalid'});
 assert.strictEqual(elements.save.disabled, true); assert.strictEqual(elements.models.options.length, 1);
+elements.provider.value = 'custom'; elements.provider.onchange();
+assert.strictEqual(elements.key.value, '');
+assert.strictEqual(elements.base.readOnly, false);
+assert.strictEqual(elements.base.required, true);
+assert.strictEqual(elements.base.value, '');
+elements.base.value = 'not-a-url'; elements.base.oninput();
+elements.key.value = 'test-custom-key'; elements.key.oninput(); elements.fetch.onclick();
+assert.strictEqual(requests.length, 4);
+elements.base.value = 'https://example.test/v1'; elements.base.oninput();
+assert.strictEqual(elements.key.value, '');
+elements.key.value = 'test-custom-key'; elements.key.oninput(); elements.fetch.onclick();
+const custom = requests[4];
+assert(custom.body.includes('provider=custom'));
+assert(custom.body.includes('apiBase=https%3A%2F%2Fexample.test%2Fv1'));
+assert(!custom.url.includes('test-custom-key'));
+elements.base.value = 'https://example.test/changed'; elements.base.oninput();
+assert(custom.aborted); assert.strictEqual(elements.key.value, '');
 context.window.onpagehide(); assert.strictEqual(elements.key.value, '');
 assert(!html.includes('localStorage')); assert(!html.includes('sessionStorage'));
 console.log('Phone AI page behavior: PASS (provider/key reset, stale response, explicit selection, fallback, manual, errors, privacy)');
