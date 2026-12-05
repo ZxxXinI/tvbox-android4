@@ -765,3 +765,8 @@
 - 对最终 Release 在 Android 4.1.2、4.2.2、4.3.1 的 x86 模拟器重复验证覆盖安装、两次冷启动、自定义源写入和重启后读取。确认最低 API 16 和 v1 签名，证书与公开 v0.0.8 一致。
 - 全量 Debug 单元测试共 492 项，485 项通过。5 项既有 Windows 存储测试仍失败，另有 2 项首页换源断言记录到重复请求。Release Lint 为 0 错误、62 警告。
 - 发布安装包为 3,086,050 字节，SHA-256 为 `216459496ee67537c0789f9421c3d9c365abac4ce9b65d4a5a9b18ae6bcd865e`。
+
+### 2026-12-05 20:21 v0.0.9 公开发行与 OTA 清单
+
+- [GitHub](https://github.com/ZxxXinI/tvbox-android4/releases/tag/v0.0.9) 源码标签为 `775fd59`，[Gitee](https://gitee.com/zhen-xin/tvbox-android4/releases/tag/v0.0.9) 标签为 `6291c5f`，两个标签的文件树相同。
+- GitHub 直链、加速地址、Gitee 镜像均通过匿名下载并核对安装包大小、SHA-256。发行版与仓库使用同一份 `update.json`，加速地址和 Gitee APK 地址共用同一 SHA-256 和大小校验。

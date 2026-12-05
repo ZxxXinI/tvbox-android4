@@ -1,16 +1,15 @@
 ﻿{
-  "versionCode": 9,
-  "versionName": "0.0.8",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.8/app-release.apk",
-  "apkSha256": "8af90eecc1135a4b445db02cf4a82c45da31d2bc9c50b162bbaf9a91886ee5bd",
-  "apkSize": 3080927,
+  "versionCode": 10,
+  "versionName": "0.0.9",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.9/app-release.apk",
+  "apkSha256": "216459496ee67537c0789f9421c3d9c365abac4ce9b65d4a5a9b18ae6bcd865e",
+  "apkSize": 3086050,
   "force": false,
   "changelog": [
-    "首页与设置采用新版布局。向下浏览时收起顶部和「继续观看」，回顶时恢复，修复闪烁与列表反跳。",
-    "默认视频源支持在线更新。首次启动可批量测速，设置里可重新测速或选择视频源。首页支持豆瓣热播与备用源。",
-    "继续观看可跨源恢复匹配的集数与进度。播放页提供片头片尾、倍速、线路与播放器设置。",
-    "手机扫码配置支持自定义 AI 接口。设置关于页补齐 QQ 群与开源项目。",
-    "应用内更新增加 Gitee 清单和 APK 镜像。沿用原签名，支持从现有版本覆盖升级。"
+    "修复 Android 4.1 至 4.3 的启动闪退。Android 4.1.2、4.2.2 和 4.3.1 模拟器已通过启动和自定义源读写验证。",
+    "恢复电视和平台直播。电视支持全屏播放和左侧双栏选台，轻触画面可开合频道栏，遥控器可按分类浏览和确认换台。",
+    "平台直播提供同页的平台、分类和房间浏览。播放返回后恢复选中的房间。",
+    "首页统一使用默认主题，关于页更新独立项目地址。沿用原签名，支持覆盖更新。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.8/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.9/app-release.apk"
 }
