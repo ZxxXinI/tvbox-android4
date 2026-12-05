@@ -71,10 +71,14 @@ public class StateLayout extends FrameLayout {
     }
 
     public void showError(String text, OnRetryListener listener) {
+        showError(text, listener, true);
+    }
+
+    public void showError(String text, OnRetryListener listener, boolean focusRetry) {
         setState(false, true, true);
         message.setText(text);
         this.retryListener = listener;
-        if (isShown()) retry.requestFocus();
+        if (focusRetry && isShown()) retry.requestFocus();
     }
 
     public void showContent() {

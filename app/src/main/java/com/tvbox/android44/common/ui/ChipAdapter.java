@@ -33,13 +33,19 @@ public class ChipAdapter extends RecyclerView.Adapter<ChipAdapter.Holder> {
 
     private final List<Chip> chips = new ArrayList<Chip>();
     private final OnChipClick click;
+    private final boolean focusInTouchMode;
 
     public interface OnChipClick {
         void onChipClick(Chip chip, int position);
     }
 
     public ChipAdapter(OnChipClick click) {
+        this(click, true);
+    }
+
+    public ChipAdapter(OnChipClick click, boolean focusInTouchMode) {
         this.click = click;
+        this.focusInTouchMode = focusInTouchMode;
         setHasStableIds(true);
         setStateRestorationPolicy(StateRestorationPolicy.PREVENT_WHEN_EMPTY);
     }
@@ -96,6 +102,7 @@ public class ChipAdapter extends RecyclerView.Adapter<ChipAdapter.Holder> {
         View v = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.item_chip, parent, false);
         FocusScaler.attach(v);
+        v.setFocusableInTouchMode(focusInTouchMode);
         return new Holder(v);
     }
 

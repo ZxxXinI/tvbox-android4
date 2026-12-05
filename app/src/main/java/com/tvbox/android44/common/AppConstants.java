@@ -94,6 +94,7 @@ public final class AppConstants {
     // ===== 请求超时基线（毫秒） =====
     public static final long HTTP_CONNECT_TIMEOUT_MS = 10 * 1000L;
     public static final long HTTP_READ_TIMEOUT_MS = 15 * 1000L;
+    public static final long LIVE_LIST_TIMEOUT_MS = 35 * 1000L;
     /** 列表/分类请求整体上限（callTimeout）：须大于连接+读取之和，否则慢网误杀。 */
     public static final long LIST_CALL_TIMEOUT_MS =
             HTTP_CONNECT_TIMEOUT_MS + HTTP_READ_TIMEOUT_MS + 5 * 1000L;

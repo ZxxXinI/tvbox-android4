@@ -1,7 +1,6 @@
 package com.tvbox.android44.feature.home;
 
 import android.os.Bundle;
-import android.text.format.DateUtils;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -15,7 +14,6 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.bumptech.glide.Glide;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
@@ -38,7 +36,6 @@ import com.tvbox.android44.domain.model.Category;
 import com.tvbox.android44.domain.model.DoubanHotItem;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
-import com.tvbox.android44.domain.model.PlaySource;
 import com.tvbox.android44.domain.model.WatchHistoryItem;
 import com.tvbox.android44.domain.parser.ContentFilter;
 import com.tvbox.android44.domain.parser.NameNormalizer;
@@ -69,7 +66,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private TextView sourceStats;
     private TextView sectionTitle;
     private long sourceTotal;
-    private boolean cinemaLayout;
     private RecyclerView grid;
     private View continueSection;
     private View browseHeader;
@@ -108,9 +104,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
                              @Nullable Bundle savedInstanceState) {
-        boolean cinema = SettingsRepository.THEME_CINEMA.equals(TvBoxApp.get().settings().theme());
-        View root = inflater.inflate(cinema ? R.layout.layout_home_cinema : R.layout.fragment_home, container, false);
-        bindHomeViews(root, cinema);
+        View root = inflater.inflate(R.layout.fragment_home, container, false);
+        bindHomeViews(root);
         return root;
     }
 
@@ -133,8 +128,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
     }
 
-    private void bindHomeViews(View root, boolean cinema) {
-        cinemaLayout = cinema;
+    private void bindHomeViews(View root) {
         state = root.findViewById(R.id.home_state);
         browseHeader = root.findViewById(R.id.home_browse_header);
         sourceStats = root.findViewById(R.id.home_source_stats);
@@ -162,12 +156,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             Bundle bookmark = PageFocusState.capture(continueGrid);
             if (!bookmark.isEmpty()) pendingFocus = bookmark;
             PlayerActivity.startForResultWithHistory(requireActivity(), (WatchHistoryItem) entry.payload, false);
-        }, cinema ? AspectImageView.RATIO_POSTER : AspectImageView.RATIO_COVER,
-                cinema ? R.layout.item_home_continue_compact : R.layout.item_home_continue);
+        }, AspectImageView.RATIO_COVER, R.layout.item_home_continue);
         continueGrid.setAdapter(continueAdapter);
-        if (cinema) {
-            bindCinemaTheme(root);
-        }
 
         tabsView.setLayoutManager(new LinearLayoutManager(
                 getActivity(), LinearLayoutManager.HORIZONTAL, false));
@@ -184,7 +174,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             public void onPosterClick(PosterEntry entry, int position) {
                 onCardClick(entry);
             }
-        }, cinema ? AspectImageView.RATIO_POSTER : 1.25f);
+        }, 1.25f);
         grid.setAdapter(adapter);
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
@@ -252,7 +242,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         if (card == null || card.getAdapterPosition() == RecyclerView.NO_POSITION
                 || card.getAdapterPosition() >= ((GridLayoutManager) grid.getLayoutManager()).getSpanCount()) return false;
         setBrowseHeaderCollapsed(false);
-        if (cinemaLayout) return false;
         View history = grid.getRootView().findViewById(R.id.nav_history);
         return history != null && history.requestFocus();
     }
@@ -320,26 +309,14 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         List<PosterEntry> entries = new ArrayList<>();
         for (WatchHistoryItem item : recent) {
             String episode = getString(R.string.home_continue_episode, Math.max(0, item.episodeIndex) + 1);
-            String progress = item.duration > 0
-                    ? getString(R.string.home_continue_percent, item.progressPercent())
-                    : DateUtils.formatElapsedTime(item.position / 1000);
             String title = item.movieName == null || item.movieName.isEmpty()
                     ? getString(R.string.history_playback) : item.movieName;
             String summary = getString(R.string.home_continue_subtitle, episode,
-                    cinemaLayout ? progress : TvUi.watchProgress(requireContext(), item));
-            entries.add(new PosterEntry(item.key(), title, cinemaLayout ? summary : null,
-                    item.posterUrl, item, cinemaLayout ? null : summary));
+                    TvUi.watchProgress(requireContext(), item));
+            entries.add(new PosterEntry(item.key(), title, null, item.posterUrl, item, summary));
         }
         continueAdapter.setEntries(entries);
         continueSection.setVisibility(entries.isEmpty() ? View.GONE : View.VISIBLE);
-        if (heroContainer != null) {
-            ViewGroup.LayoutParams params = heroContainer.getLayoutParams();
-            int height = entries.isEmpty() ? fullHeroHeight : getResources().getDimensionPixelSize(R.dimen.compact_home_hero_height);
-            if (params.height != height) {
-                params.height = height;
-                heroContainer.setLayoutParams(params);
-            }
-        }
         if (entries.isEmpty()) {
             if (isContinueBookmark()) pendingFocus = null;
             if (wasFocused) {
@@ -381,98 +358,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             return AppConstants.GRID_COLUMNS_LARGE;
         }
         return AppConstants.GRID_COLUMNS_NORMAL;
-    }
-
-    // ===== 影院主题（文档 05 §4.2）=====
-
-    private android.widget.ImageView heroBackdrop;
-    private android.widget.TextView heroTitle;
-    private android.widget.TextView heroMeta;
-    private View heroContainer;
-    private int fullHeroHeight;
-    private PosterEntry heroEntry;
-
-    private void bindCinemaTheme(View root) {
-        heroContainer = root.findViewById(R.id.home_hero);
-        fullHeroHeight = heroContainer.getLayoutParams().height;
-        heroBackdrop = root.findViewById(R.id.home_hero_backdrop);
-        heroTitle = root.findViewById(R.id.home_hero_title);
-        heroMeta = root.findViewById(R.id.home_hero_meta);
-        bindRail(root, R.id.cinema_nav_history, MainActivity.Tab.HISTORY);
-        bindRail(root, R.id.cinema_nav_search, MainActivity.Tab.SEARCH);
-        bindRail(root, R.id.cinema_nav_recommend, MainActivity.Tab.RECOMMEND);
-        bindRail(root, R.id.cinema_nav_live_tv, MainActivity.Tab.LIVE_TV);
-        bindRail(root, R.id.cinema_nav_platform_live, MainActivity.Tab.PLATFORM_LIVE);
-        bindRail(root, R.id.cinema_nav_settings, MainActivity.Tab.SETTINGS);
-        root.findViewById(R.id.home_hero_play).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                playHero();
-            }
-        });
-        root.findViewById(R.id.home_hero_detail).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (heroEntry != null) {
-                    onCardClick(heroEntry);
-                }
-            }
-        });
-    }
-
-    private void bindRail(View root, int viewId, final MainActivity.Tab tab) {
-        root.findViewById(viewId).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                android.app.Activity activity = getActivity();
-                if (activity instanceof MainActivity) {
-                    ((MainActivity) activity).selectTab(tab, true);
-                }
-            }
-        });
-    }
-
-    /** Hero“播放”：有直接线路时直达播放器，否则走详情。 */
-    private void playHero() {
-        if (heroEntry == null) {
-            return;
-        }
-        if (heroEntry.payload instanceof Movie) {
-            Movie m = (Movie) heroEntry.payload;
-            if (!m.playSources.isEmpty()) {
-                PlaySource line = m.playSources.get(0);
-                PlayerActivity.startForResult(getActivity(), m.apiLineId, m.id,
-                        line.lineId, 0);
-                return;
-            }
-        }
-        onCardClick(heroEntry);
-    }
-
-    /** 内容刷新后取首个条目填充 Hero；无内容时隐藏。 */
-    private void updateHeroFromEntries() {
-        if (heroContainer == null) {
-            return;
-        }
-        if (adapter.entries().isEmpty()) {
-            heroContainer.setVisibility(View.GONE);
-            heroEntry = null;
-            return;
-        }
-        heroEntry = adapter.entries().get(0);
-        heroContainer.setVisibility(View.VISIBLE);
-        heroTitle.setText(heroEntry.title);
-        heroMeta.setText(heroEntry.subtitle == null ? "" : heroEntry.subtitle);
-        if (heroEntry.posterUrl != null && !heroEntry.posterUrl.isEmpty()) {
-            Glide.with(heroBackdrop.getContext())
-                    .load(heroEntry.posterUrl)
-                    .centerCrop()
-                    .placeholder(R.drawable.poster_placeholder)
-                    .into(heroBackdrop);
-        } else {
-            Glide.with(heroBackdrop.getContext()).clear(heroBackdrop);
-            heroBackdrop.setImageResource(R.drawable.poster_placeholder);
-        }
     }
 
     // ===== 分类行 =====
@@ -554,7 +439,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         pageRetry = false;
         categoryLoadFailed = false;
         adapter.clear();
-        updateHeroFromEntries();
         state.showLoading(null);
         renderStatus();
         loadCategoryTabs();
@@ -593,7 +477,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             if (requestedPage == 1) {
                 adapter.setEntries(entries);
                 state.showContent();
-                updateHeroFromEntries();
                 focusFirstPosterIfNeeded();
             } else {
                 adapter.appendEntries(entries);
@@ -802,8 +685,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         List<PosterEntry> entries = new ArrayList<PosterEntry>();
         for (Movie m : movies) {
             entries.add(new PosterEntry(m.apiLineId + "-" + m.id,
-                    m.name, cinemaLayout ? m.remarks : TvUi.movieMetadata(m), m.posterUrl, m,
-                    cinemaLayout ? null : m.remarks));
+                    m.name, TvUi.movieMetadata(m), m.posterUrl, m, m.remarks));
         }
         if (page > 1) {
             adapter.appendEntries(entries);
@@ -813,7 +695,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                 state.showEmpty("当前分类暂无内容");
             } else {
                 state.showContent();
-                updateHeroFromEntries();
                 focusFirstPosterIfNeeded();
             }
         }
@@ -985,7 +866,6 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         TvBoxApp.get().history().removeListener(this);
         super.onDestroyView();
         continueGrid = null;
-        heroContainer = null;
         grid = null;
         state = null;
     }

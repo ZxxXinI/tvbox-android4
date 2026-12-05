@@ -61,7 +61,7 @@ public class SettingsFragment extends Fragment {
 
     private static final int REQUEST_SAVE_APK_STORAGE = 4107;
     private static final int[] LEFT_ROWS = {
-            R.id.settings_theme, R.id.settings_font, R.id.settings_auto_line,
+            R.id.settings_font, R.id.settings_auto_line,
             R.id.settings_intro_skip, R.id.settings_stats, R.id.settings_stats_clear
     };
     private static final int[] RIGHT_ROWS = {
@@ -73,7 +73,6 @@ public class SettingsFragment extends Fragment {
     private int previousCrossingFrom;
     private int previousCrossingTo;
 
-    private SettingsRow btnTheme;
     private SettingsRow btnFont;
     private SettingsRow btnApi;
     private SettingsRow btnAiProvider;
@@ -123,7 +122,6 @@ public class SettingsFragment extends Fragment {
         back.setOnClickListener(view -> requireActivity().onBackPressed());
         ((TextView) root.findViewById(R.id.settings_header_version))
                 .setText(getString(R.string.tv_release_version, BuildConfig.VERSION_NAME));
-        btnTheme = root.findViewById(R.id.settings_theme);
         btnFont = root.findViewById(R.id.settings_font);
         btnApi = root.findViewById(R.id.settings_api);
         btnAiProvider = root.findViewById(R.id.settings_ai_provider);
@@ -146,12 +144,6 @@ public class SettingsFragment extends Fragment {
         btnIptv = root.findViewById(R.id.settings_iptv);
         btnPlatform = root.findViewById(R.id.settings_platform);
 
-        btnTheme.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickTheme();
-            }
-        });
         btnFont.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -389,8 +381,6 @@ public class SettingsFragment extends Fragment {
 
     private void refresh() {
         SettingsRepository s = TvBoxApp.get().settings();
-        btnTheme.setValue(getString(SettingsRepository.THEME_CINEMA.equals(s.theme())
-                ? R.string.theme_cinema : R.string.theme_default));
         String font = s.fontScale();
         btnFont.setValue(getString(SettingsRepository.FONT_LARGE.equals(font) ? R.string.font_large
                 : (SettingsRepository.FONT_XLARGE.equals(font) ? R.string.font_xlarge : R.string.font_normal)));
@@ -406,20 +396,6 @@ public class SettingsFragment extends Fragment {
     }
 
     // ===== 外观 =====
-
-    private void pickTheme() {
-        final String[] values = {SettingsRepository.THEME_DEFAULT, SettingsRepository.THEME_CINEMA};
-        String current = TvBoxApp.get().settings().theme();
-        int checked = SettingsRepository.THEME_CINEMA.equals(current) ? 1 : 0;
-        TvDialogs.singleChoice(getActivity(), "主题", listOf("默认", "影院"), checked,
-                new TvDialogs.ChoiceListener() {
-                    @Override
-                    public void onChoice(int index) {
-                        TvBoxApp.get().settings().setTheme(values[index]);
-                        recreateActivity();
-                    }
-                });
-    }
 
     private void pickFont() {
         final String[] values = {SettingsRepository.FONT_NORMAL, SettingsRepository.FONT_LARGE,
@@ -437,7 +413,7 @@ public class SettingsFragment extends Fragment {
                 });
     }
 
-    /** 主题/字体经 attachBaseContext 生效，需重建 Activity；设置页所在页签会被恢复。 */
+    /** 字体经 attachBaseContext 生效，需重建 Activity；设置页所在页签会被恢复。 */
     private void recreateActivity() {
         Activity activity = getActivity();
         if (activity != null) {

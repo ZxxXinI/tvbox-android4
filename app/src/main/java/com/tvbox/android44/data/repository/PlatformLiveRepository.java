@@ -91,7 +91,8 @@ public class PlatformLiveRepository {
     /** resolve 不缓存；进行中请求合并。 */
     public void resolve(final String site, final String roomId, final boolean refresh,
                         final Callback<PlatformLive.Stream> cb) {
-        final String key = site + "|" + roomId + "|" + refresh;
+        final PlatformLiveClient liveClient = client();
+        final String key = liveClient.baseUrl() + "|" + site + "|" + roomId + "|" + refresh;
         final CancelScope scope = new CancelScope();
         Object existing = resolving.putIfAbsent(key, new Object());
         if (existing != null) {
@@ -105,7 +106,7 @@ public class PlatformLiveRepository {
                 Result<PlatformLive.Stream> r;
                 try {
                     r = new Result.Success<PlatformLive.Stream>(
-                            client().resolve(site, roomId, refresh, scope));
+                            liveClient.resolve(site, roomId, refresh, scope));
                 } catch (Exception e) {
                     r = failure(e, scope);
                 }
@@ -122,7 +123,9 @@ public class PlatformLiveRepository {
     }
 
     @SuppressWarnings("unchecked")
-    private <T> void runCached(final String key, final Worker<T> worker, final Callback<T> cb) {
+    private <T> void runCached(final String path, final Worker<T> worker, final Callback<T> cb) {
+        final PlatformLiveClient liveClient = client();
+        final String key = liveClient.baseUrl() + "|" + path;
         synchronized (catalogCache) {
             Object cached = catalogCache.get(key);
             Long at = catalogCacheAt.get(key);
@@ -136,7 +139,7 @@ public class PlatformLiveRepository {
         executor.submit(new Runnable() {
             @Override
             public void run() {
-                Result<T> r = worker.work(client(), scope);
+                Result<T> r = worker.work(liveClient, scope);
                 if (r.isSuccess()) {
                     synchronized (catalogCache) {
                         catalogCache.put(key, r.data());

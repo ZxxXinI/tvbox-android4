@@ -29,20 +29,6 @@
         <item name="android:textColor">@color/text_primary</item>
     </style>
 
-    <!-- 影院主题左侧导航项：竖排两字图标块 -->
-    <style name="Widget.Tv.CinemaRailItem" parent="">
-        <item name="android:layout_width">72dp</item>
-        <item name="android:layout_height">72dp</item>
-        <item name="android:layout_marginBottom">10dp</item>
-        <item name="android:background">@drawable/bg_nav_button</item>
-        <item name="android:textColor">@color/text_primary</item>
-        <item name="android:textSize">18sp</item>
-        <item name="android:lineSpacingExtra">2dp</item>
-        <item name="android:gravity">center</item>
-        <item name="android:focusable">true</item>
-        <item name="android:clickable">true</item>
-    </style>
-
     <!-- 设置分区标题 -->
     <style name="SettingsSectionHeader" parent="">
         <item name="android:layout_width">wrap_content</item>

@@ -63,12 +63,6 @@
                     android:orientation="vertical">
 
                     <com.tvbox.android44.feature.settings.SettingsRow
-                        android:id="@+id/settings_theme"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:text="@string/settings_theme_title" />
-
-                    <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_font"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

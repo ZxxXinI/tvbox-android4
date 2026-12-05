@@ -10,13 +10,12 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -31,8 +30,10 @@ import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
-import com.tvbox.android44.common.FocusScaler;
-import com.tvbox.android44.common.Result;
+import com.tvbox.android44.common.BaseActivity;
+import com.tvbox.android44.common.StateLayout;
+import com.tvbox.android44.common.TvDialogs;
+import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.domain.model.LiveChannel;
 import com.tvbox.android44.domain.model.LiveChannelGroup;
@@ -52,7 +53,7 @@ import java.util.Set;
  * 故障恢复：错误/结束/连续或频繁或累计缓冲/4 秒无进度 → 换本频道下一条未尝试线路；
  * 全部线路失败后停止自动循环；手动重试清空尝试集合。
  */
-public class LiveTvActivity extends AppCompatActivity implements Player.Listener {
+public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     private static final int MSG_HIDE_HINT = 1;
     private static final int MSG_POSITION_POLL = 2;
@@ -62,10 +63,22 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     private ProgressBar buffering;
     private TextView hint;
     private TextView digitView;
+    private View catalog;
     private View channelPanel;
+    private View playbackError;
+    private LinearLayout groupRows;
+    private TextView notice;
     private RecyclerView channelList;
+    private StateLayout channelState;
+    private int channelRequest;
+    private String loadingSource;
+    private List<LiveChannelGroup> groups;
+    private int shownGroup = -1;
+    private int channelPosition;
+    private int pendingChannelFocus = RecyclerView.NO_POSITION;
+    private boolean openingListWithConfirm;
+    private boolean started;
 
-    private List<LiveChannelGroup> groups = new ArrayList<LiveChannelGroup>();
     private final List<LiveChannel> flatChannels = new ArrayList<LiveChannel>();
     private ChannelAdapter adapter;
 
@@ -103,22 +116,30 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
         buffering = findViewById(R.id.live_buffering);
         hint = findViewById(R.id.live_hint);
         digitView = findViewById(R.id.live_digit);
+        catalog = findViewById(R.id.live_catalog);
         channelPanel = findViewById(R.id.live_channel_panel);
+        playbackError = findViewById(R.id.live_playback_error);
+        groupRows = findViewById(R.id.live_group_rows);
+        notice = findViewById(R.id.live_drawer_notice);
         channelList = findViewById(R.id.live_channel_list);
+        channelState = findViewById(R.id.live_channel_state);
+        LivePageHeader.bind(this, R.string.nav_live_tv, R.string.settings_back_home, R.string.live_source_address,
+                this::finish, this::editChannelSource);
+        findViewById(R.id.live_browse_back).requestFocus();
 
         com.google.android.exoplayer2.ui.PlayerView pv = findViewById(R.id.live_player_view);
         pv.setUseController(false);
-        pv.requestFocus();
 
         channelList.setLayoutManager(new LinearLayoutManager(this));
-        adapter = new ChannelAdapter(new ChannelAdapter.OnChannelPick() {
-            @Override
-            public void onChannelPicked(int flatIndex) {
-                toggleChannelList(false);
-                manualSwitchChannel(flatIndex);
-            }
+        adapter = new ChannelAdapter(position -> {
+            int index = flatChannels.indexOf(adapter.channelAt(position));
+            if (index < 0) return;
+            toggleChannelList(false);
+            if (index != channelIndex || player == null) manualSwitchChannel(index);
+            focusPlayback();
         });
         channelList.setAdapter(adapter);
+        channelList.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> applyChannelFocus());
 
         judger = new BufferJudger(BufferJudger.Mode.LIVE, new BufferJudger.Clock() {
             @Override
@@ -127,68 +148,204 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
             }
         });
 
-        findViewById(R.id.live_root).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleChannelList(channelPanel.getVisibility() != View.VISIBLE);
-            }
-        });
+        findViewById(R.id.live_video_touch).setOnClickListener(view -> toggleChannelList(!channelPanel.isShown()));
+        findViewById(R.id.live_retry_play).setOnClickListener(view -> retryChannel());
+        findViewById(R.id.live_select_channel).setOnClickListener(view -> toggleChannelList(true));
 
         loadChannels(false);
     }
 
-    private void loadChannels(final boolean forceRefresh) {
-        buffering.setVisibility(View.VISIBLE);
-        TvBoxApp.get().live().load(forceRefresh, new com.tvbox.android44.data.repository.LiveRepository.Callback() {
-            @Override
-            public void onResult(Result<List<LiveChannelGroup>> result) {
-                if (isFinishing()) {
-                    return;
-                }
-                if (result.isSuccess() && result.data() != null && !result.data().isEmpty()) {
-                    setChannels(result.data());
-                } else {
-                    buffering.setVisibility(View.GONE);
-                    String msg = result.asFailure() != null
-                            ? result.asFailure().userMessage
-                            : "直播源为空";
-                    Toast.makeText(LiveTvActivity.this,
-                            "频道加载失败：" + msg + "，按返回键退出，菜单键刷新",
-                            Toast.LENGTH_LONG).show();
-                }
+    private void editChannelSource() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        LivePageHeader.editAddress(this, R.string.live_source_address, settings.iptvUrl(), address -> {
+            settings.setIptvUrl(address);
+            loadChannels(true);
+        });
+    }
+
+    private void loadChannels(boolean forceRefresh) {
+        String source = TvBoxApp.get().settings().iptvUrl();
+        if (source.equals(loadingSource)) return;
+        loadingSource = source;
+        int request = ++channelRequest;
+        if (flatChannels.isEmpty()) channelState.showLoading(null);
+        else setRefreshNotice(R.string.live_refreshing_channels);
+        TvBoxApp.get().live().load(forceRefresh, result -> {
+            if (request != channelRequest || isFinishing() || isActivityDestroyed()) return;
+            loadingSource = null;
+            if (result.isSuccess() && result.data() != null && !result.data().isEmpty()) {
+                setChannels(result.data());
+            } else if (flatChannels.isEmpty()) {
+                channelState.showError(getString(R.string.live_channels_error), () -> loadChannels(true));
+            } else {
+                setRefreshNotice(R.string.live_refresh_failed);
             }
         });
     }
 
+    private void setRefreshNotice(int message) {
+        notice.setText(message);
+        notice.setVisibility(View.VISIBLE);
+        if (!channelPanel.isShown()) showHint(getString(message));
+    }
+
     private void setChannels(List<LiveChannelGroup> data) {
-        groups = data;
-        flatChannels.clear();
-        for (LiveChannelGroup g : data) {
-            for (LiveChannel c : g.channels) {
-                flatChannels.add(c);
+        List<LiveChannel> channels = new ArrayList<>();
+        for (LiveChannelGroup group : data) channels.addAll(group.channels);
+        if (channels.isEmpty()) {
+            if (flatChannels.isEmpty()) {
+                channelState.showError(getString(R.string.live_channels_empty), () -> loadChannels(true));
+            } else {
+                setRefreshNotice(R.string.live_refresh_failed);
             }
-        }
-        if (flatChannels.isEmpty()) {
-            buffering.setVisibility(View.GONE);
-            Toast.makeText(this, "直播源没有可播放频道", Toast.LENGTH_LONG).show();
             return;
         }
-        adapter.setChannels(flatChannels);
-        // 初次进入：上次频道（按分组+名称记忆）或第一个频道
-        int start = 0;
+        groups = data;
+        flatChannels.clear();
+        flatChannels.addAll(channels);
+        notice.setVisibility(View.GONE);
+        catalog.setVisibility(View.GONE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         SharedPreferences prefs = getPreferences(MODE_PRIVATE);
         String lastGroup = prefs.getString("lastGroup", null);
         String lastName = prefs.getString("lastName", null);
-        if (lastGroup != null && lastName != null) {
-            for (int i = 0; i < flatChannels.size(); i++) {
-                LiveChannel c = flatChannels.get(i);
-                if (lastGroup.equals(c.groupName) && lastName.equals(c.name)) {
-                    start = i;
-                    break;
-                }
+        int selected = 0;
+        for (int i = 0; i < flatChannels.size(); i++) {
+            LiveChannel channel = flatChannels.get(i);
+            if (channel.groupName.equals(lastGroup) && channel.name.equals(lastName)) {
+                selected = i;
+                break;
             }
         }
-        playChannel(start, 0, false);
+        playChannel(selected, 0, false);
+        buildGroupRows();
+        if (channelPanel.isShown()) showCurrentGroup();
+        else focusPlayback();
+    }
+
+    private void buildGroupRows() {
+        pendingChannelFocus = RecyclerView.NO_POSITION;
+        groupRows.removeAllViews();
+        shownGroup = -1;
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (int index = 0; index < groups.size(); index++) {
+            final int groupIndex = index;
+            TextView row = (TextView) inflater.inflate(R.layout.item_channel, groupRows, false);
+            row.setId(View.NO_ID);
+            row.setText(groups.get(index).name);
+            row.setOnFocusChangeListener((view, focused) -> {
+                if (focused) selectGroup(groupIndex);
+            });
+            row.setOnClickListener(view -> selectGroup(groupIndex));
+            groupRows.addView(row);
+        }
+    }
+
+    private void showCurrentGroup() {
+        LiveChannel current = flatChannels.get(channelIndex);
+        for (int index = 0; index < groups.size(); index++) {
+            if (groups.get(index).name.equals(current.groupName)) {
+                showGroup(index);
+                focusChannel();
+                return;
+            }
+        }
+    }
+
+    private void selectGroup(int index) {
+        pendingChannelFocus = RecyclerView.NO_POSITION;
+        if (index != shownGroup) showGroup(index);
+    }
+
+    private void showGroup(int index) {
+        if (shownGroup >= 0) groupRows.getChildAt(shownGroup).setSelected(false);
+        shownGroup = index;
+        groupRows.getChildAt(index).setSelected(true);
+        LiveChannelGroup group = groups.get(index);
+        int playingPosition = group.channels.indexOf(flatChannels.get(channelIndex));
+        adapter.setChannels(group.channels, playingPosition);
+        channelPosition = Math.max(0, playingPosition);
+        channelList.scrollToPosition(channelPosition);
+    }
+
+    private void focusChannel() {
+        if (adapter.getItemCount() == 0) return;
+        pendingChannelFocus = channelPosition;
+        if (!applyChannelFocus()) channelList.scrollToPosition(channelPosition);
+    }
+
+    private boolean applyChannelFocus() {
+        if (pendingChannelFocus == RecyclerView.NO_POSITION || !channelPanel.isShown()) return false;
+        RecyclerView.ViewHolder holder = channelList.findViewHolderForAdapterPosition(pendingChannelFocus);
+        if (holder == null || !holder.itemView.requestFocus()) return false;
+        pendingChannelFocus = RecyclerView.NO_POSITION;
+        return true;
+    }
+
+    private boolean dispatchPickerDirection(int key, boolean down) {
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (down && !groupRows.hasFocus()) {
+                    int focusedPosition = focusedChannelPosition();
+                    if (focusedPosition != RecyclerView.NO_POSITION) channelPosition = focusedPosition;
+                    pendingChannelFocus = RecyclerView.NO_POSITION;
+                    groupRows.getChildAt(shownGroup).requestFocus();
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down && !channelList.hasFocus()) focusChannel();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                int step = key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
+                if (groupRows.hasFocus()) {
+                    View next = groupRows.getChildAt(shownGroup + step);
+                    if (down && next != null) next.requestFocus();
+                    return true;
+                }
+                if (down && pendingChannelFocus == RecyclerView.NO_POSITION) {
+                    int position = focusedChannelPosition();
+                    int nextChannel = position + step;
+                    if (position != RecyclerView.NO_POSITION && nextChannel >= 0 && nextChannel < adapter.getItemCount()) {
+                        channelPosition = nextChannel;
+                        focusChannel();
+                    }
+                }
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private int focusedChannelPosition() {
+        View focused = channelList.getFocusedChild();
+        return focused == null ? RecyclerView.NO_POSITION : channelList.getChildAdapterPosition(focused);
+    }
+
+    private void showOptions() {
+        TvDialogs.singleChoice(this, getString(R.string.live_tv_controls), java.util.Arrays.asList(
+                getString(R.string.live_channels_button), getString(R.string.platform_switch_line),
+                getString(R.string.live_refresh_channels), getString(R.string.live_source_address),
+                getString(R.string.settings_back_home)), -1, option -> {
+            switch (option) {
+                case 0: toggleChannelList(true); break;
+                case 1: switchLine(1); break;
+                case 2: loadChannels(true); break;
+                case 3: editChannelSource(); break;
+                case 4: finish(); break;
+                default: break;
+            }
+        });
+    }
+
+    private void focusPlayback() {
+        findViewById(playbackError.isShown() ? R.id.live_retry_play : R.id.live_player_view).requestFocus();
+    }
+
+    private void retryChannel() {
+        if (channelIndex < 0) return;
+        playChannel(channelIndex, lineIndex, true);
+        focusPlayback();
     }
 
     // ===== 播放控制 =====
@@ -217,6 +374,7 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     private void playCurrentLine() {
         LiveChannel channel = flatChannels.get(channelIndex);
         LiveChannelLine line = channel.lines.get(lineIndex);
+        playbackError.setVisibility(View.GONE);
         releasePlayer();
         player = new SimpleExoPlayer.Builder(this).build();
         player.addListener(this);
@@ -233,7 +391,7 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
         }
         player.setMediaSource(source);
         player.prepare();
-        player.setPlayWhenReady(true);
+        player.setPlayWhenReady(started);
         buffering.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         showHint(channel.number + " " + channel.name + " · 线路"
@@ -266,6 +424,7 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     }
 
     private void switchLine(int delta) {
+        if (channelIndex < 0 || channelIndex >= flatChannels.size()) return;
         LiveChannel channel = flatChannels.get(channelIndex);
         if (channel.lines.size() <= 1) {
             showHint("当前频道只有一条线路");
@@ -278,7 +437,7 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     }
 
     private void appendDigit(int d) {
-        if (digits.length() >= 4) {
+        if (digits.length() >= Math.max(4, String.valueOf(flatChannels.size()).length())) {
             digits.setLength(0);
         }
         digits.append(d);
@@ -307,23 +466,22 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     }
 
     private void toggleChannelList(boolean show) {
+        if (catalog.isShown() || channelIndex < 0) return;
         channelPanel.setVisibility(show ? View.VISIBLE : View.GONE);
+        View playerSurface = findViewById(R.id.live_player_view);
+        playerSurface.setFocusableInTouchMode(!show);
+        playerSurface.setFocusable(!show);
+        ((ViewGroup) playbackError).setDescendantFocusability(
+                show ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (show) {
-            adapter.notifyDataSetChanged();
-            // 焦点落在当前频道
-            channelList.scrollToPosition(channelIndex);
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    RecyclerView.ViewHolder vh =
-                            channelList.findViewHolderForAdapterPosition(channelIndex);
-                    if (vh != null) {
-                        vh.itemView.requestFocus();
-                    }
-                }
-            }, 100);
+            handler.removeMessages(MSG_COMMIT_DIGITS);
+            digits.setLength(0);
+            digitView.setVisibility(View.GONE);
+            hint.setVisibility(View.GONE);
+            showCurrentGroup();
         } else {
-            findViewById(R.id.live_player_view).requestFocus();
+            pendingChannelFocus = RecyclerView.NO_POSITION;
+            focusPlayback();
         }
     }
 
@@ -396,7 +554,9 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
         if (next < 0) {
             recovering = false;
             buffering.setVisibility(View.GONE);
-            showHint("当前频道所有线路暂不可用，按确认键打开列表换台，菜单键刷新");
+            releasePlayer();
+            playbackError.setVisibility(View.VISIBLE);
+            if (!channelPanel.isShown()) focusPlayback();
             return;
         }
         recovering = true;
@@ -418,63 +578,67 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-            switch (event.getKeyCode()) {
-                case KeyEvent.KEYCODE_DPAD_LEFT:
-                    if (channelPanel.getVisibility() == View.VISIBLE) {
-                        return super.dispatchKeyEvent(event);
-                    }
-                    switchChannel(-1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (channelPanel.getVisibility() == View.VISIBLE) {
-                        return super.dispatchKeyEvent(event);
-                    }
-                    switchChannel(1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_UP:
-                    if (channelPanel.getVisibility() == View.VISIBLE) {
-                        return super.dispatchKeyEvent(event);
-                    }
-                    switchLine(-1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN:
-                    if (channelPanel.getVisibility() == View.VISIBLE) {
-                        return super.dispatchKeyEvent(event);
-                    }
-                    switchLine(1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-                    toggleChannelList(channelPanel.getVisibility() != View.VISIBLE);
-                    return true;
-                case KeyEvent.KEYCODE_MENU:
-                    // 手动重试：清空尝试集合并强制刷新源
-                    failedLinesThisSession.clear();
-                    loadChannels(true);
-                    return true;
-                case KeyEvent.KEYCODE_BACK:
-                    if (digitView.getVisibility() == View.VISIBLE) {
-                        commitDigits();
-                        return true;
-                    }
-                    if (channelPanel.getVisibility() == View.VISIBLE) {
-                        toggleChannelList(false);
-                        return true;
-                    }
-                    finish();
-                    return true;
-                default:
-                    int digit = digitFromKey(event.getKeyCode());
-                    if (digit >= 0 && channelPanel.getVisibility() != View.VISIBLE) {
-                        appendDigit(digit);
-                        return true;
-                    }
-                    break;
-            }
+        int key = event.getKeyCode();
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        if (catalog.isShown()) return super.dispatchKeyEvent(event);
+        if (key == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) showOptions();
+            return true;
         }
-        return super.dispatchKeyEvent(event);
+        if (openingListWithConfirm && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER)) {
+            if (!down) openingListWithConfirm = false;
+            return true;
+        }
+        if (channelPanel.isShown()) {
+            return dispatchPickerDirection(key, down) || super.dispatchKeyEvent(event);
+        }
+        if (playbackError.isShown() && (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
+                || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            return super.dispatchKeyEvent(event);
+        }
+        switch (key) {
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (down && event.getRepeatCount() == 0) {
+                    if (digits.length() > 0) {
+                        handler.removeMessages(MSG_COMMIT_DIGITS);
+                        commitDigits();
+                    } else {
+                        openingListWithConfirm = true;
+                        toggleChannelList(true);
+                    }
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                if (down && event.getRepeatCount() == 0) toggleChannelList(true);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down && event.getRepeatCount() == 0) switchChannel(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down && event.getRepeatCount() == 0) switchLine(key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+                return true;
+            default:
+                int digit = digitFromKey(key);
+                if (digit < 0) return super.dispatchKeyEvent(event);
+                if (down && event.getRepeatCount() == 0) appendDigit(digit);
+                return true;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (digits.length() > 0) {
+            handler.removeMessages(MSG_COMMIT_DIGITS);
+            digits.setLength(0);
+            digitView.setVisibility(View.GONE);
+        } else if (channelPanel.isShown()) {
+            toggleChannelList(false);
+        } else {
+            finish();
+        }
     }
 
     private static int digitFromKey(int keyCode) {
@@ -515,8 +679,17 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        if (player != null) player.setPlayWhenReady(true);
+    }
+
+    @Override
     protected void onStop() {
-        // 首版统一暂停直播
+        started = false;
+        openingListWithConfirm = false;
+        // 页面退到后台时暂停直播
         if (player != null) {
             player.setPlayWhenReady(false);
         }
@@ -540,89 +713,54 @@ public class LiveTvActivity extends AppCompatActivity implements Player.Listener
         handler.removeMessages(MSG_POSITION_POLL);
     }
 
-    // ===== 频道列表适配器（分组头 + 频道行） =====
+    // ===== 频道列表适配器 =====
 
-    static final class ChannelAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
-
-        private static final int TYPE_HEADER = 0;
-        private static final int TYPE_CHANNEL = 1;
+    static final class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.ChannelHolder> {
 
         interface OnChannelPick {
-            void onChannelPicked(int flatIndex);
+            void onChannelPicked(int position);
         }
 
         private final List<LiveChannel> channels = new ArrayList<LiveChannel>();
         private final OnChannelPick pick;
-        private int playingFlatIndex = -1;
+        private int playingPosition = RecyclerView.NO_POSITION;
 
         ChannelAdapter(OnChannelPick pick) {
             this.pick = pick;
         }
 
-        void setChannels(List<LiveChannel> list) {
+        void setChannels(List<LiveChannel> list, int playingPosition) {
             channels.clear();
             channels.addAll(list);
+            this.playingPosition = playingPosition;
             notifyDataSetChanged();
-        }
-
-        void setPlaying(int flatIndex) {
-            this.playingFlatIndex = flatIndex;
         }
 
         @NonNull
         @Override
-        public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View v = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_channel, parent, false);
-            if (viewType == TYPE_HEADER) {
-                return new HeaderHolder(v);
-            }
-            FocusScaler.attach(v);
-            return new ChannelHolder(v);
+        public ChannelHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View view = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_channel, parent, false);
+            return new ChannelHolder(view);
         }
 
         @Override
-        public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int position) {
-            LiveChannel c = channels.get(position);
-            if (h instanceof HeaderHolder) {
-                ((HeaderHolder) h).group.setText(c.groupName);
-                ((HeaderHolder) h).group.setVisibility(View.VISIBLE);
-                ((ChannelHolder) h).row.setVisibility(View.GONE);
-            } else {
-                ((ChannelHolder) h).row.setVisibility(View.VISIBLE);
-                ((HeaderHolder) h).group.setVisibility(View.GONE);
-                ((ChannelHolder) h).row.setText(c.number + "  " + c.name);
-                ((ChannelHolder) h).row.setSelected(position == playingFlatIndex);
-                final int idx = position;
-                ((ChannelHolder) h).row.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        pick.onChannelPicked(idx);
-                    }
-                });
-            }
+        public void onBindViewHolder(@NonNull ChannelHolder holder, int position) {
+            LiveChannel channel = channels.get(position);
+            holder.row.setText(channel.number + "  " + channel.name);
+            holder.row.setSelected(position == playingPosition);
+            holder.row.setOnClickListener(view -> {
+                int index = holder.getAdapterPosition();
+                if (index != RecyclerView.NO_POSITION) pick.onChannelPicked(index);
+            });
         }
 
-        @Override
-        public int getItemViewType(int position) {
-            LiveChannel c = channels.get(position);
-            boolean firstOfGroup = position == 0
-                    || !channels.get(position - 1).groupName.equals(c.groupName);
-            return firstOfGroup ? TYPE_HEADER : TYPE_CHANNEL;
+        LiveChannel channelAt(int position) {
+            return channels.get(position);
         }
 
         @Override
         public int getItemCount() {
             return channels.size();
-        }
-
-        static final class HeaderHolder extends RecyclerView.ViewHolder {
-            final TextView group;
-
-            HeaderHolder(View itemView) {
-                super(itemView);
-                group = itemView.findViewById(R.id.channel_group);
-            }
         }
 
         static final class ChannelHolder extends RecyclerView.ViewHolder {

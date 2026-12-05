@@ -11,9 +11,9 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 import com.tvbox.android44.R;
 import com.tvbox.android44.common.FocusScaler;
+import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.ui.AspectImageView;
 import com.tvbox.android44.domain.model.PlatformLive;
-import com.tvbox.android44.domain.model.WatchHistoryItem;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,69 +24,6 @@ import java.util.Set;
 public class PlatformAdapters {
 
     private PlatformAdapters() {
-    }
-
-    /** 平台 / 分类行。 */
-    public static final class RowAdapter extends RecyclerView.Adapter<RowAdapter.Holder> {
-
-        public interface OnRowClick {
-            void onRowClick(String id, String label);
-        }
-
-        public static final class Row {
-            public final String id;
-            public final String label;
-
-            public Row(String id, String label) {
-                this.id = id;
-                this.label = label;
-            }
-        }
-
-        private final List<Row> rows = new ArrayList<Row>();
-        private final OnRowClick click;
-
-        public RowAdapter(OnRowClick click) {
-            this.click = click;
-        }
-
-        public void setRows(List<Row> list) {
-            rows.clear();
-            rows.addAll(list);
-            notifyDataSetChanged();
-        }
-
-        @NonNull
-        @Override
-        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View v = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_menu_row, parent, false);
-            FocusScaler.attach(v);
-            return new Holder(v);
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull final Holder holder, int position) {
-            final Row r = rows.get(position);
-            ((TextView) holder.itemView).setText(r.label);
-            holder.itemView.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    click.onRowClick(r.id, r.label);
-                }
-            });
-        }
-
-        @Override
-        public int getItemCount() {
-            return rows.size();
-        }
-
-        static final class Holder extends RecyclerView.ViewHolder {
-            Holder(View itemView) {
-                super(itemView);
-            }
-        }
     }
 
     /** 房间网格（16:9 封面，按 site+roomId 去重保持顺序）。 */
@@ -102,6 +39,12 @@ public class PlatformAdapters {
 
         public RoomAdapter(OnRoomClick click) {
             this.click = click;
+            setHasStableIds(true);
+            setStateRestorationPolicy(StateRestorationPolicy.PREVENT_WHEN_EMPTY);
+        }
+
+        @Override public long getItemId(int position) {
+            return PageFocusState.stableId(rooms.get(position).dedupeKey());
         }
 
         /** 返回新增条数（分页去重）。 */
@@ -132,6 +75,7 @@ public class PlatformAdapters {
                     .inflate(R.layout.item_room, parent, false);
             ((AspectImageView) v.findViewById(R.id.room_cover)).setRatio(AspectImageView.RATIO_COVER);
             FocusScaler.attach(v);
+            v.setFocusableInTouchMode(false);
             return new Holder(v);
         }
 

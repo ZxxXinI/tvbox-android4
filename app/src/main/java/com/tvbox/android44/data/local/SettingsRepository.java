@@ -40,8 +40,6 @@ public class SettingsRepository {
         return null;
     }
 
-    public static final String THEME_DEFAULT = "default";
-    public static final String THEME_CINEMA = "cinema";
     public static final String FONT_NORMAL = "normal";
     public static final String FONT_LARGE = "large";
     public static final String FONT_XLARGE = "xlarge";
@@ -50,7 +48,7 @@ public class SettingsRepository {
     private static final String KEY_CURRENT_API = "current_api_id";
     private static final String KEY_HOME_SOURCE_PROMPT_HANDLED = "home_source_prompt_handled";
     private static final String KEY_CUSTOM_APIS = "custom_apis";
-    private static final String KEY_THEME = "theme";
+    private static final String KEY_LEGACY_THEME = "theme";
     private static final String KEY_FONT = "font";
     private static final String KEY_AI_PROVIDER = "ai_provider";
     private static final String KEY_CUSTOM_AI_BASE = "ai_custom_base";
@@ -81,6 +79,7 @@ public class SettingsRepository {
     public SettingsRepository(Context context, VideoSourceCatalogRepository catalog) {
         prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         this.catalog = catalog;
+        if (prefs.contains(KEY_LEGACY_THEME)) prefs.edit().remove(KEY_LEGACY_THEME).apply();
         migrateAiProfile();
     }
 
@@ -188,17 +187,7 @@ public class SettingsRepository {
         return !normalizeBaseUrl(raw).isEmpty();
     }
 
-    // ===== 主题 / 字体 =====
-
-    public String theme() {
-        String t = prefs.getString(KEY_THEME, THEME_DEFAULT);
-        return THEME_CINEMA.equals(t) ? THEME_CINEMA : THEME_DEFAULT;
-    }
-
-    public void setTheme(String theme) {
-        prefs.edit().putString(KEY_THEME, THEME_CINEMA.equals(theme) ? THEME_CINEMA : THEME_DEFAULT)
-                .apply();
-    }
+    // ===== 字体 =====
 
     public String fontScale() {
         String f = prefs.getString(KEY_FONT, FONT_NORMAL);

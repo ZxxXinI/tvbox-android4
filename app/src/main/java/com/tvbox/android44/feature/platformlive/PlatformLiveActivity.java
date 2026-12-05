@@ -5,14 +5,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -28,51 +27,67 @@ import com.google.android.exoplayer2.upstream.DataSource;
 import com.google.android.exoplayer2.upstream.DefaultDataSourceFactory;
 import com.tvbox.android44.R;
 import com.tvbox.android44.app.TvBoxApp;
-import com.tvbox.android44.common.ErrorKind;
+import com.tvbox.android44.common.BaseActivity;
+import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.Result;
+import com.tvbox.android44.common.ui.ChipAdapter;
+import com.tvbox.android44.common.ui.GridSpacingDecoration;
+import com.tvbox.android44.common.ui.TvUi;
+import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.common.StateLayout;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.data.remote.PlatformLiveClient;
 import com.tvbox.android44.domain.model.PlatformLive;
+import com.tvbox.android44.feature.live.LivePageHeader;
 import com.tvbox.android44.feature.player.OkHttpDataSource;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 平台直播：Sites → 父分类 → 子分类 → 房间（分页去重）→ 播放器。
- * 返回键严格逐级退栈；每级保存滚动/焦点由 RecyclerView 自身状态承担。
- * 播放恢复：CDN 候选依次切换；地址可重取两次（退避）；用尽后 resolve refresh=1。
- */
-public class PlatformLiveActivity extends AppCompatActivity implements Player.Listener {
-
-    private enum Level {SITES, PARENT_CATS, SUB_CATS, ROOMS, PLAYER}
-
+/** 平台和分类固定在房间列表上方，播放层独立维护返回焦点。 */
+public class PlatformLiveActivity extends BaseActivity implements Player.Listener {
     private StateLayout state;
     private TextView title;
     private TextView status;
     private RecyclerView list;
-    private PlatformAdapters.RowAdapter rowAdapter;
+    private RecyclerView sitesList;
+    private RecyclerView groupsList;
+    private RecyclerView categoriesList;
+    private ChipAdapter siteAdapter;
+    private ChipAdapter groupAdapter;
+    private ChipAdapter categoryAdapter;
     private PlatformAdapters.RoomAdapter roomAdapter;
 
+    private View browser;
     private View playerOverlay;
+    private Bundle roomFocus;
+    private int playRequest;
     private com.google.android.exoplayer2.ui.PlayerView playerView;
     private ProgressBar playerBuffering;
     private TextView playerHint;
     private TextView playerError;
+    private TextView playerToggle;
+    private View playerLine;
+    private View playerRetry;
+    private View playerControls;
+    private boolean started;
+    private boolean pausedByUser;
+    private boolean openingControls;
 
-    private Level level = Level.SITES;
-    private final java.util.Deque<Level> backStack = new java.util.ArrayDeque<Level>();
-
+    private int browseRequest;
+    private List<PlatformLive.Site> sites = java.util.Collections.emptyList();
+    private List<PlatformLive.Category> groups = java.util.Collections.emptyList();
+    private List<PlatformLive.Category> categories = java.util.Collections.emptyList();
     private PlatformLive.Site currentSite;
-    private PlatformLive.Category currentParentCat;
-    private PlatformLive.Category currentSubCat;
+    private PlatformLive.Category currentGroup;
+    private PlatformLive.Category currentCategory;
     private PlatformLive.Room currentRoom;
 
-    private int roomsPage = 1;
-    private boolean roomsHasMore = true;
+    private int roomsPage;
+    private boolean roomsHasMore;
     private boolean loadingRooms;
+    private boolean roomPageFailed;
 
     // 播放状态
     private SimpleExoPlayer player;
@@ -91,312 +106,308 @@ public class PlatformLiveActivity extends AppCompatActivity implements Player.Li
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_platform_live);
+        browser = findViewById(R.id.platform_browse);
         state = findViewById(R.id.platform_state);
         title = findViewById(R.id.platform_title);
         status = findViewById(R.id.platform_status);
         list = findViewById(R.id.platform_list);
+        list.addItemDecoration(new GridSpacingDecoration(Math.round(10 * getResources().getDisplayMetrics().density)));
+        status.setOnClickListener(view -> {
+            if (!loadingRooms && roomsHasMore) loadRooms(false);
+        });
+        LivePageHeader.bind(this, R.string.platform_live_title, R.string.settings_back_home, R.string.platform_source_address,
+                this::finish, this::editPlatformSource);
+        findViewById(R.id.live_browse_back).requestFocus();
+        sitesList = findViewById(R.id.platform_sites);
+        groupsList = findViewById(R.id.platform_groups);
+        categoriesList = findViewById(R.id.platform_categories);
+        siteAdapter = bindChips(sitesList, (chip, index) -> {
+            if (currentSite == null || !chip.id.equals(currentSite.id)) selectSite(sites.get(index));
+        });
+        groupAdapter = bindChips(groupsList, (chip, index) -> {
+            if (currentGroup == null || !chip.id.equals(currentGroup.id)) selectGroup(groups.get(index));
+        });
+        categoryAdapter = bindChips(categoriesList, (chip, index) -> {
+            if (currentCategory == null || !chip.id.equals(currentCategory.id)) selectCategory(categories.get(index));
+        });
+        roomAdapter = new PlatformAdapters.RoomAdapter(this::enterPlayer);
+        int width = getResources().getConfiguration().screenWidthDp;
+        list.setLayoutManager(new GridLayoutManager(this, width >= 800 ? 4 : width >= 580 ? 3 : 2));
+        list.setAdapter(roomAdapter);
+        list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                if (dy <= 0 || loadingRooms || !roomsHasMore || !list.isShown() || roomPageFailed) return;
+                GridLayoutManager layout = (GridLayoutManager) list.getLayoutManager();
+                if (layout.findLastVisibleItemPosition() >= roomAdapter.getItemCount() - 4) loadRooms(false);
+            }
+        });
+
         playerOverlay = findViewById(R.id.platform_player);
         playerView = findViewById(R.id.platform_player_view);
         playerBuffering = findViewById(R.id.platform_player_buffering);
         playerHint = findViewById(R.id.platform_player_hint);
         playerError = findViewById(R.id.platform_player_error);
+        playerToggle = findViewById(R.id.platform_player_toggle);
+        playerLine = findViewById(R.id.platform_player_line);
+        playerRetry = findViewById(R.id.platform_player_retry);
+        playerControls = findViewById(R.id.platform_controls);
         playerView.setUseController(false);
-
-        rowAdapter = new PlatformAdapters.RowAdapter(new PlatformAdapters.RowAdapter.OnRowClick() {
-            @Override
-            public void onRowClick(String id, String label) {
-                onRowClicked(id, label);
-            }
+        playerView.setFocusableInTouchMode(true);
+        playerView.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        findViewById(R.id.platform_video_touch).setOnClickListener(view -> setPlayerControls(!playerControls.isShown()));
+        TextView back = findViewById(R.id.platform_player_back);
+        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
+        back.setOnClickListener(view -> exitPlayer());
+        playerToggle.setOnClickListener(view -> {
+            if (player == null) return;
+            pausedByUser = player.getPlayWhenReady();
+            player.setPlayWhenReady(!pausedByUser);
+            playerToggle.setText(pausedByUser ? R.string.play : R.string.pause);
         });
-        roomAdapter = new PlatformAdapters.RoomAdapter(new PlatformAdapters.RoomAdapter.OnRoomClick() {
-            @Override
-            public void onRoomClick(PlatformLive.Room room) {
-                enterPlayer(room);
-            }
+        playerLine.setOnClickListener(view -> {
+            if (stream == null || stream.candidates.size() < 2) return;
+            candidateIndex = (candidateIndex + 1) % stream.candidates.size();
+            playCandidate();
         });
-
-        findViewById(R.id.platform_player_back).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                exitPlayer();
-            }
-        });
+        playerRetry.setOnClickListener(view -> startRoomPlayback(true));
 
         loadSites();
     }
 
-    // ===== 数据加载 =====
-
-    private void showAsRows() {
-        list.setLayoutManager(new LinearLayoutManager(this));
-        list.setAdapter(rowAdapter);
+    private ChipAdapter bindChips(RecyclerView row, ChipAdapter.OnChipClick onClick) {
+        ChipAdapter adapter = new ChipAdapter(onClick, false);
+        row.setLayoutManager(new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false));
+        row.setAdapter(adapter);
+        return adapter;
     }
 
-    private void showAsRooms() {
-        list.setLayoutManager(new GridLayoutManager(this, 4));
-        list.setAdapter(roomAdapter);
-        list.clearOnScrollListeners();
-        list.addOnScrollListener(new RecyclerView.OnScrollListener() {
-            @Override
-            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
-                maybeLoadMoreRooms();
-            }
+    private void editPlatformSource() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        LivePageHeader.editAddress(this, R.string.platform_source_address, settings.platformLiveUrl(), address -> {
+            settings.setPlatformLiveUrl(address);
+            loadSites();
         });
     }
 
     private void loadSites() {
-        level = Level.SITES;
-        title.setText("平台直播");
-        showAsRows();
-        state.showLoading(null);
-        TvBoxApp.get().platformLive().sites(new com.tvbox.android44.data.repository.PlatformLiveRepository.Callback<List<PlatformLive.Site>>() {
-            @Override
-            public void onResult(final Result<List<PlatformLive.Site>> result) {
-                if (isFinishing() || level != Level.SITES) {
-                    return;
-                }
-                if (result.isSuccess() && result.data() != null && !result.data().isEmpty()) {
-                    List<PlatformAdapters.RowAdapter.Row> rows = new ArrayList<PlatformAdapters.RowAdapter.Row>();
-                    for (PlatformLive.Site s : result.data()) {
-                        String label = s.name + (s.description == null || s.description.isEmpty()
-                                ? "" : " · " + s.description);
-                        rows.add(new PlatformAdapters.RowAdapter.Row(s.id, label));
-                    }
-                    rowAdapter.setRows(rows);
-                    state.showContent();
-                    if (list.findFocus() == null && list.getChildCount() > 0) {
-                        list.getChildAt(0).requestFocus();
-                    }
-                } else {
-                    state.showError("平台列表加载失败，请检查设置中的服务地址（"
-                                    + hostOf() + "）后重试。",
-                            new StateLayout.OnRetryListener() {
-                                @Override
-                                public void onRetry() {
-                                    loadSites();
-                                }
-                            });
-                }
+        final int request = beginCatalogLoad();
+        sitesList.setVisibility(View.GONE);
+        groupsList.setVisibility(View.GONE);
+        categoriesList.setVisibility(View.GONE);
+        currentSite = null;
+        currentGroup = null;
+        currentCategory = null;
+        TvBoxApp.get().platformLive().sites(result -> {
+            if (!isCurrent(request)) return;
+            if (!result.isSuccess() || result.data() == null || result.data().isEmpty()) {
+                state.showError(getString(R.string.platform_sites_error, hostOf()), this::loadSites);
+                return;
             }
+            sites = result.data();
+            List<ChipAdapter.Chip> chips = new ArrayList<>();
+            for (PlatformLive.Site site : sites) chips.add(new ChipAdapter.Chip(site.id, site.name, false));
+            siteAdapter.setChips(chips);
+            sitesList.setVisibility(View.VISIBLE);
+            selectSite(sites.get(0));
         });
     }
 
     private String hostOf() {
-        String url = TvBoxApp.get().settings().platformLiveUrl();
-        if (url == null || url.isEmpty()) {
-            return "未配置";
-        }
-        try {
-            return new java.net.URL(url).getHost();
-        } catch (Exception e) {
-            return url;
-        }
+        String address = TvBoxApp.get().settings().platformLiveUrl();
+        okhttp3.HttpUrl url = okhttp3.HttpUrl.parse(address == null ? "" : address);
+        return url == null ? getString(R.string.not_selected) : url.host();
     }
 
-    private void onRowClicked(String id, String label) {
-        if (level == Level.SITES) {
-            currentSite = new PlatformLive.Site(id, label, "");
-            loadParentCategories();
-        } else if (level == Level.PARENT_CATS) {
-            currentParentCat = new PlatformLive.Category(id, "p", label, null);
-            loadSubCategories(id);
-        } else if (level == Level.SUB_CATS) {
-            currentSubCat = new PlatformLive.Category(id, "s", label, null);
-            loadRooms(true);
-        }
-    }
-
-    private void loadParentCategories() {
-        backStack.push(level);
-        level = Level.PARENT_CATS;
-        title.setText(currentSite.name + " · 分类");
-        showAsRows();
-        state.showLoading(null);
-        TvBoxApp.get().platformLive().categories(currentSite.id, null,
-                new com.tvbox.android44.data.repository.PlatformLiveRepository.Callback<List<PlatformLive.Category>>() {
-                    @Override
-                    public void onResult(final Result<List<PlatformLive.Category>> result) {
-                        if (isFinishing() || level != Level.PARENT_CATS) {
-                            return;
-                        }
-                        if (result.isSuccess() && result.data() != null) {
-                            List<PlatformLive.Category> cats = result.data();
-                            boolean hasParent = false;
-                            for (PlatformLive.Category c : cats) {
-                                if (c.parentId == null || c.parentId.isEmpty()) {
-                                    hasParent = true;
-                                    break;
-                                }
-                            }
-                            if (!hasParent && !cats.isEmpty()) {
-                                // 没有父分类的平台：直接展示子分类
-                                currentParentCat = null;
-                                setSubCategories(cats);
-                                return;
-                            }
-                            List<PlatformAdapters.RowAdapter.Row> rows =
-                                    new ArrayList<PlatformAdapters.RowAdapter.Row>();
-                            for (PlatformLive.Category c : cats) {
-                                if (c.parentId == null || c.parentId.isEmpty()) {
-                                    rows.add(new PlatformAdapters.RowAdapter.Row(c.id, c.name));
-                                }
-                            }
-                            if (rows.isEmpty()) {
-                                state.showEmpty("该平台没有可用分类");
-                            } else {
-                                rowAdapter.setRows(rows);
-                                state.showContent();
-                                if (list.findFocus() == null && list.getChildCount() > 0) {
-                                    list.getChildAt(0).requestFocus();
-                                }
-                            }
-                        } else {
-                            showErrorWithBack(result);
-                        }
-                    }
-                });
-    }
-
-    private void loadSubCategories(String parentId) {
-        level = Level.SUB_CATS;
-        title.setText(currentSite.name + " · " + (currentParentCat != null ? currentParentCat.name : "分类"));
-        showAsRows();
-        state.showLoading(null);
-        TvBoxApp.get().platformLive().categories(currentSite.id, parentId,
-                new com.tvbox.android44.data.repository.PlatformLiveRepository.Callback<List<PlatformLive.Category>>() {
-                    @Override
-                    public void onResult(Result<List<PlatformLive.Category>> result) {
-                        if (isFinishing() || level != Level.SUB_CATS) {
-                            return;
-                        }
-                        if (result.isSuccess() && result.data() != null) {
-                            setSubCategories(result.data());
-                        } else {
-                            showErrorWithBack(result);
-                        }
-                    }
-                });
-    }
-
-    private void setSubCategories(List<PlatformLive.Category> cats) {
-        List<PlatformAdapters.RowAdapter.Row> rows = new ArrayList<PlatformAdapters.RowAdapter.Row>();
-        for (PlatformLive.Category c : cats) {
-            rows.add(new PlatformAdapters.RowAdapter.Row(c.id, c.name));
-        }
-        if (rows.isEmpty()) {
-            state.showEmpty("该分类下没有子分类");
-        } else {
-            rowAdapter.setRows(rows);
-            state.showContent();
-            if (list.findFocus() == null && list.getChildCount() > 0) {
-                list.getChildAt(0).requestFocus();
+    private void selectSite(PlatformLive.Site site) {
+        currentSite = site;
+        currentGroup = null;
+        currentCategory = null;
+        siteAdapter.setSelected(site.id);
+        groupsList.setVisibility(View.GONE);
+        categoriesList.setVisibility(View.GONE);
+        final int request = beginCatalogLoad();
+        TvBoxApp.get().platformLive().categories(site.id, null, result -> {
+            if (!isCurrent(request)) return;
+            if (!result.isSuccess() || result.data() == null) {
+                showBrowseError(result, () -> selectSite(site));
+                return;
             }
-        }
-    }
-
-    private void loadRooms(final boolean reset) {
-        if (reset) {
-            backStack.push(level == Level.ROOMS ? Level.SUB_CATS : level);
-            level = Level.ROOMS;
-            roomAdapter.clear();
-            roomsPage = 1;
-            roomsHasMore = true;
-            showAsRooms();
-        }
-        title.setText(currentSite.name + " · " + currentSubCat.name);
-        state.showLoading(null);
-        loadingRooms = true;
-        TvBoxApp.get().platformLive().rooms(currentSite.id, currentSubCat.id, roomsPage,
-                new com.tvbox.android44.data.repository.PlatformLiveRepository.Callback<PlatformLiveClient.RoomsPage>() {
-                    @Override
-                    public void onResult(Result<PlatformLiveClient.RoomsPage> result) {
-                        if (isFinishing() || level != Level.ROOMS) {
-                            return;
-                        }
-                        loadingRooms = false;
-                        if (result.isSuccess() && result.data() != null) {
-                            PlatformLiveClient.RoomsPage page = result.data();
-                            int added = roomAdapter.appendRooms(page.rooms);
-                            roomsHasMore = page.hasMore && added > 0;
-                            if (roomAdapter.getItemCount() == 0) {
-                                state.showEmpty("该分类暂无直播间");
-                            } else {
-                                state.showContent();
-                                if (reset && list.findFocus() == null && list.getChildCount() > 0) {
-                                    list.getChildAt(0).requestFocus();
-                                }
-                            }
-                        } else if (roomAdapter.getItemCount() == 0) {
-                            showErrorWithBack(result);
-                        } else {
-                            // 服务端失败时保留已加载列表
-                            status.setText("加载更多失败，可稍后重试");
-                            status.setVisibility(View.VISIBLE);
-                        }
-                    }
-                });
-    }
-
-    private void maybeLoadMoreRooms() {
-        if (loadingRooms || !roomsHasMore || level != Level.ROOMS) {
-            return;
-        }
-        GridLayoutManager lm = (GridLayoutManager) list.getLayoutManager();
-        int last = lm.findLastVisibleItemPosition();
-        int total = roomAdapter.getItemCount();
-        if (total > 0 && last >= total - 6) {
-            roomsPage++;
-            loadRooms(false);
-        }
-    }
-
-    private void showErrorWithBack(Result<?> result) {
-        String msg = result.asFailure() != null ? result.asFailure().userMessage : "加载失败";
-        state.showError(msg, new StateLayout.OnRetryListener() {
-            @Override
-            public void onRetry() {
-                goBackOneLevel();
+            groups = new ArrayList<>();
+            for (PlatformLive.Category category : result.data()) {
+                if (category.parentId == null || category.parentId.isEmpty()) groups.add(category);
+            }
+            if (groups.isEmpty()) {
+                showCategories(result.data());
+            } else {
+                setCategoryChips(groupsList, groupAdapter, groups);
+                selectGroup(groups.get(0));
             }
         });
     }
 
-    // ===== 播放器（房间解析） =====
+    private void selectGroup(PlatformLive.Category group) {
+        currentGroup = group;
+        currentCategory = null;
+        groupAdapter.setSelected(group.id);
+        categoriesList.setVisibility(View.GONE);
+        final String site = currentSite.id;
+        final int request = beginCatalogLoad();
+        TvBoxApp.get().platformLive().categories(site, group.id, result -> {
+            if (!isCurrent(request)) return;
+            if (!result.isSuccess() || result.data() == null) {
+                showBrowseError(result, () -> selectGroup(group));
+                return;
+            }
+            if (result.data().isEmpty()) selectCategory(group);
+            else showCategories(result.data());
+        });
+    }
+
+    private void showCategories(List<PlatformLive.Category> items) {
+        categories = items;
+        if (categories.isEmpty()) {
+            state.showEmpty(getString(R.string.platform_empty_rooms));
+            return;
+        }
+        setCategoryChips(categoriesList, categoryAdapter, categories);
+        selectCategory(categories.get(0));
+    }
+
+    private void setCategoryChips(RecyclerView row, ChipAdapter adapter, List<PlatformLive.Category> items) {
+        List<ChipAdapter.Chip> chips = new ArrayList<>();
+        for (PlatformLive.Category item : items) chips.add(new ChipAdapter.Chip(item.id, item.name, false));
+        adapter.setChips(chips);
+        row.scrollToPosition(0);
+        row.setVisibility(View.VISIBLE);
+    }
+
+    private void selectCategory(PlatformLive.Category category) {
+        currentCategory = category;
+        categoryAdapter.setSelected(category.id);
+        loadRooms(true);
+    }
+
+    private int beginCatalogLoad() {
+        roomsPage = 0;
+        roomsHasMore = false;
+        loadingRooms = false;
+        list.setVisibility(View.GONE);
+        status.setVisibility(View.GONE);
+        roomAdapter.clear();
+        title.setText(R.string.live_catalog_heading);
+        state.showLoading(null);
+        return ++browseRequest;
+    }
+
+    private boolean isCurrent(int request) {
+        return !isFinishing() && !isActivityDestroyed() && browseRequest == request;
+    }
+
+    private void loadRooms(boolean reset) {
+        if (reset) {
+            beginCatalogLoad();
+            title.setText(currentCategory.name);
+            list.scrollToPosition(0);
+        }
+        loadingRooms = true;
+        roomPageFailed = false;
+        if (!reset) status.setText(R.string.loading);
+        final int page = roomsPage + 1;
+        final int request = ++browseRequest;
+        TvBoxApp.get().platformLive().rooms(currentSite.id, currentCategory.id, page, result -> {
+            if (!isCurrent(request)) return;
+            loadingRooms = false;
+            if (!result.isSuccess() || result.data() == null) {
+                if (reset) {
+                    showBrowseError(result, () -> loadRooms(true));
+                } else {
+                    roomPageFailed = true;
+                    status.setText(R.string.platform_rooms_retry);
+                    status.setVisibility(View.VISIBLE);
+                }
+                return;
+            }
+            PlatformLiveClient.RoomsPage response = result.data();
+            int added = roomAdapter.appendRooms(response.rooms);
+            roomsPage = page;
+            roomsHasMore = response.hasMore && added > 0;
+            if (roomAdapter.getItemCount() == 0) {
+                state.showError(getString(R.string.platform_empty_rooms), () -> loadRooms(true), false);
+                return;
+            }
+            list.setVisibility(View.VISIBLE);
+            state.showContent();
+            if (!roomsHasMore && status.hasFocus()) list.requestFocus();
+            status.setText(R.string.platform_load_more);
+            status.setVisibility(roomsHasMore ? View.VISIBLE : View.GONE);
+        });
+    }
+
+    private void showBrowseError(Result<?> result, Runnable retry) {
+        String message = result.asFailure() == null ? getString(R.string.platform_empty_rooms)
+                : result.asFailure().userMessage;
+        View current = getCurrentFocus();
+        state.showError(message, retry::run, current == null || !current.isShown());
+    }
 
     private void enterPlayer(PlatformLive.Room room) {
         currentRoom = room;
+        roomFocus = new Bundle();
+        roomFocus.putInt("list", R.id.platform_list);
+        roomFocus.putLong("item", PageFocusState.stableId(room.dedupeKey()));
+        browser.setVisibility(View.GONE);
         playerOverlay.setVisibility(View.VISIBLE);
-        playerError.setVisibility(View.GONE);
-        playerBuffering.setVisibility(View.VISIBLE);
-        showPlayerHint("正在解析 " + (room.title == null || room.title.isEmpty() ? room.roomId : room.title) + " …", true);
-        refreshCount = 0;
-        resolveAndPlay(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        setPlayerControls(true);
+        startRoomPlayback(false);
     }
 
-    private void resolveAndPlay(final boolean refresh) {
-        TvBoxApp.get().platformLive().resolve(currentRoom.siteId, currentRoom.roomId, refresh,
-                new com.tvbox.android44.data.repository.PlatformLiveRepository.Callback<PlatformLive.Stream>() {
-                    @Override
-                    public void onResult(Result<PlatformLive.Stream> result) {
-                        if (isFinishing() || playerOverlay.getVisibility() != View.VISIBLE) {
-                            return;
-                        }
-                        if (result.isSuccess() && result.data() != null
-                                && !result.data().candidates.isEmpty()) {
-                            stream = result.data();
-                            candidateIndex = 0;
-                            playCandidate();
-                        } else {
-                            String msg = result.asFailure() != null
-                                    ? result.asFailure().userMessage : "解析失败";
-                            if ("EMPTY_BODY".equals(msg)) {
-                                msg = "未获取到可播放地址，房间可能未开播";
-                            }
-                            playerBuffering.setVisibility(View.GONE);
-                            playerError.setText(msg);
-                            playerError.setVisibility(View.VISIBLE);
-                        }
-                    }
-                });
+    private void startRoomPlayback(boolean refresh) {
+        main.removeCallbacksAndMessages(null);
+        releasePlayer();
+        refreshCount = 0;
+        candidateIndex = -1;
+        stream = null;
+        pausedByUser = false;
+        playerToggle.setText(R.string.pause);
+        playerRetry.setVisibility(View.GONE);
+        playerToggle.setVisibility(View.GONE);
+        playerLine.setVisibility(View.GONE);
+        playerError.setVisibility(View.GONE);
+        playerBuffering.setVisibility(View.VISIBLE);
+        findViewById(R.id.platform_player_back).requestFocus();
+        showPlayerHint(currentRoom.title == null || currentRoom.title.isEmpty()
+                ? currentRoom.roomId : currentRoom.title, true);
+        resolveAndPlay(refresh);
+    }
+
+    private void resolveAndPlay(boolean refresh) {
+        final int request = ++playRequest;
+        TvBoxApp.get().platformLive().resolve(currentRoom.siteId, currentRoom.roomId, refresh, result -> {
+            if (isFinishing() || isActivityDestroyed() || request != playRequest
+                    || playerOverlay.getVisibility() != View.VISIBLE) return;
+            if (result.isSuccess() && result.data() != null && !result.data().candidates.isEmpty()) {
+                stream = result.data();
+                candidateIndex = 0;
+                playCandidate();
+            } else {
+                String message = result.asFailure() == null ? "未获取到可播放地址，房间可能未开播"
+                        : result.asFailure().userMessage;
+                showPlaybackError(message);
+            }
+        });
+    }
+
+    private void showPlaybackError(String message) {
+        releasePlayer();
+        playerBuffering.setVisibility(View.GONE);
+        playerError.setText(message);
+        playerError.setVisibility(View.VISIBLE);
+        playerToggle.setVisibility(View.GONE);
+        playerLine.setVisibility(View.GONE);
+        playerRetry.setVisibility(View.VISIBLE);
+        setPlayerControls(true);
+        playerRetry.requestFocus();
     }
 
     private void playCandidate() {
@@ -425,11 +436,16 @@ public class PlatformLiveActivity extends AppCompatActivity implements Player.Li
         }
         player.setMediaSource(source);
         player.prepare();
-        player.setPlayWhenReady(true);
+        player.setPlayWhenReady(started && !pausedByUser);
+        playerError.setVisibility(View.GONE);
+        playerToggle.setVisibility(View.VISIBLE);
+        playerLine.setVisibility(stream.candidates.size() > 1 ? View.VISIBLE : View.GONE);
         playerBuffering.setVisibility(View.VISIBLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        showPlayerHint(currentRoom.title + " · " + (c.quality == null || c.quality.isEmpty()
-                ? c.name : c.quality), true);
+        String roomTitle = currentRoom.title == null || currentRoom.title.isEmpty()
+                ? currentRoom.roomId : currentRoom.title;
+        showPlayerHint(roomTitle + " · " + getString(R.string.platform_line_status,
+                candidateIndex + 1, stream.candidates.size()), true);
     }
 
     @Override
@@ -489,10 +505,7 @@ public class PlatformLiveActivity extends AppCompatActivity implements Player.Li
             resolveAndPlay(true);
             return;
         }
-        playerBuffering.setVisibility(View.GONE);
-        playerError.setText("直播暂时不可用，请稍后重试或返回房间列表");
-        playerError.setVisibility(View.VISIBLE);
-        releasePlayer();
+        showPlaybackError("直播暂时不可用，请稍后重试或返回房间列表");
     }
 
     private void showPlayerHint(String text, boolean longer) {
@@ -503,9 +516,14 @@ public class PlatformLiveActivity extends AppCompatActivity implements Player.Li
     }
 
     private void exitPlayer() {
+        ++playRequest;
         releasePlayer();
         playerOverlay.setVisibility(View.GONE);
-        main.removeCallbacks(hideHint);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        browser.setVisibility(View.VISIBLE);
+        main.removeCallbacksAndMessages(null);
+        PageFocusState.restore(list, roomFocus);
+        roomFocus = null;
     }
 
     private void releasePlayer() {
@@ -518,68 +536,50 @@ public class PlatformLiveActivity extends AppCompatActivity implements Player.Li
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
-    // ===== 返回逐级退栈 =====
-
-    @Override
-    public void onBackPressed() {
-        if (playerOverlay.getVisibility() == View.VISIBLE) {
-            exitPlayer();
-            return;
-        }
-        if (!goBackOneLevel()) {
-            super.onBackPressed();
-        }
-    }
-
-    private boolean goBackOneLevel() {
-        if (backStack.isEmpty()) {
-            return false;
-        }
-        Level target = backStack.pop();
-        switch (target) {
-            case SITES:
-                loadSites();
-                return true;
-            case PARENT_CATS:
-                loadParentCategories();
-                return true;
-            case SUB_CATS:
-                if (currentParentCat != null) {
-                    loadSubCategories(currentParentCat.id);
-                } else {
-                    loadParentCategories();
-                }
-                return true;
-            case ROOMS:
-                loadRooms(true);
-                return true;
-            default:
-                return false;
-        }
+    private void setPlayerControls(boolean visible) {
+        if (!visible && playerError.isShown()) return;
+        playerControls.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (visible) findViewById(R.id.platform_player_back).requestFocus();
+        else playerView.requestFocus();
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN
-                && playerOverlay.getVisibility() == View.VISIBLE) {
-            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK
-                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_CENTER
-                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
-                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN
-                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT
-                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_RIGHT
-                    || event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
-                return super.dispatchKeyEvent(event);
+        if (playerOverlay.getVisibility() != View.VISIBLE) return super.dispatchKeyEvent(event);
+        int code = event.getKeyCode();
+        if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                || (openingControls && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER))) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                openingControls = false;
+                if (!event.isCanceled()) setPlayerControls(!playerControls.isShown());
             }
+            return true;
+        }
+        if (!playerControls.isShown() && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER)) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) openingControls = true;
+            return true;
         }
         return super.dispatchKeyEvent(event);
     }
 
     @Override
+    public void onBackPressed() {
+        if (playerOverlay.getVisibility() == View.VISIBLE) exitPlayer();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        if (player != null) player.setPlayWhenReady(!pausedByUser);
+    }
+
+    @Override
     protected void onStop() {
-        if (player != null) {
-            player.setPlayWhenReady(false);
-        }
+        started = false;
+        openingControls = false;
+        if (player != null) player.setPlayWhenReady(false);
         super.onStop();
     }
 

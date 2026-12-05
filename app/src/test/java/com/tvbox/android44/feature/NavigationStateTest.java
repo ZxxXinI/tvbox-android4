@@ -391,25 +391,21 @@ public class NavigationStateTest {
         }
     }
 
-    @Test @Config(sdk = 28, qualifiers = "w960dp-h540dp-land")
-    public void cinemaCollapsesItsHeroAndResumeSectionWhileKeepingItsRailUsable() throws Exception {
-        TvBoxApp.get().settings().setTheme(SettingsRepository.THEME_CINEMA);
-        startScrollableHome();
-        MainActivity activity = controller.get();
-        RecyclerView list = activity.findViewById(R.id.home_grid);
-        View header = activity.findViewById(R.id.home_browse_header);
-        assertTrue(activity.findViewById(R.id.home_hero).isShown());
-        list.scrollBy(0, 180);
-        await(() -> header.getVisibility() == View.GONE);
-        assertFalse(activity.findViewById(R.id.home_hero).isShown());
-        assertFalse(activity.findViewById(R.id.home_continue_section).isShown());
-        assertTrue(activity.findViewById(R.id.cinema_nav_history).isShown());
-        layoutHomeViewport(activity);
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
+    public void storedCinemaPreferenceUpgradesToDefaultHome() throws Exception {
+        android.content.SharedPreferences preferences = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("settings", android.content.Context.MODE_PRIVATE);
+        preferences.edit().putString("theme", "cinema")
+                .putString("font", SettingsRepository.FONT_LARGE).apply();
 
-        list.scrollBy(0, -2000);
-        await(() -> header.getVisibility() == View.VISIBLE);
-        assertTrue(activity.findViewById(R.id.home_hero).isShown());
+        startScrollableHome();
+
+        MainActivity activity = controller.get();
+        assertTrue(activity.findViewById(R.id.home_section_title).isShown());
         assertTrue(activity.findViewById(R.id.home_continue_section).isShown());
+        assertTrue(activity.findViewById(R.id.nav_history).isShown());
+        assertFalse(preferences.contains("theme"));
+        assertEquals(SettingsRepository.FONT_LARGE, TvBoxApp.get().settings().fontScale());
     }
 
     private void startScrollableHome() throws Exception {
@@ -561,11 +557,33 @@ public class NavigationStateTest {
         await(() -> grid.findFocus() != null && grid.findContainingItemView(grid.findFocus()) != null
                 && grid.getChildAdapterPosition(grid.findContainingItemView(grid.findFocus())) == 0);
     }
-    @Test public void hiddenLiveTabsResolveToSourceHome() {
-        controller.get().selectTab(MainActivity.Tab.LIVE_TV, true);
-        controller.get().getSupportFragmentManager().executePendingTransactions();
-        assertFalse(controller.get().getSupportFragmentManager().findFragmentByTag("HOME").isHidden());
-        assertNull(controller.get().getSupportFragmentManager().findFragmentByTag("LIVE_TV"));
+    @Test @Config(sdk = {16, 28}, qualifiers = "w500dp-h360dp-land")
+    public void liveShortcutsAndButtonsOpenTheMatchingActivities() {
+        MainActivity activity = controller.get();
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View tv = activity.findViewById(R.id.nav_live_tv);
+        View live = activity.findViewById(R.id.nav_platform_live);
+        assertTrue(tv.isShown() && tv.isFocusable());
+        assertTrue(live.isShown() && live.isFocusable());
+        assertEquals(R.id.nav_platform_live, tv.getNextFocusRightId());
+        assertEquals(R.id.nav_live_tv, live.getNextFocusLeftId());
+
+        org.robolectric.shadows.ShadowActivity shadow = Shadows.shadowOf(activity);
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_4));
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_4));
+        assertEquals("com.tvbox.android44.feature.live.LiveTvActivity",
+                shadow.getNextStartedActivity().getComponent().getClassName());
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_NUMPAD_5));
+        activity.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_NUMPAD_5));
+        assertEquals("com.tvbox.android44.feature.platformlive.PlatformLiveActivity",
+                shadow.getNextStartedActivity().getComponent().getClassName());
+        assertTrue(live.performClick());
+        assertEquals("com.tvbox.android44.feature.platformlive.PlatformLiveActivity",
+                shadow.getNextStartedActivity().getComponent().getClassName());
+        assertTrue(tv.performClick());
+        assertEquals("com.tvbox.android44.feature.live.LiveTvActivity",
+                shadow.getNextStartedActivity().getComponent().getClassName());
+        assertFalse(activity.getSupportFragmentManager().findFragmentByTag("HOME").isHidden());
     }
 
     @Test public void activityRecreationRestoresSelectedSourceCategory() throws Exception {
@@ -594,7 +612,7 @@ public class NavigationStateTest {
         android.view.View settings = controller.get().getSupportFragmentManager()
                 .findFragmentByTag("SETTINGS").getView();
         assertNotNull(settings);
-        for (String removed : new String[]{"settings_api_add", "settings_ai_model"}) {
+        for (String removed : new String[]{"settings_api_add", "settings_ai_model", "settings_theme"}) {
             int id = controller.get().getResources().getIdentifier(removed, "id", controller.get().getPackageName());
             assertTrue(id == 0 || settings.findViewById(id) == null);
         }
@@ -613,11 +631,9 @@ public class NavigationStateTest {
         assertNotNull(settings);
 
         assertTrue(settings.findViewById(R.id.settings_font).requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_theme);
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_theme);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
@@ -649,9 +665,9 @@ public class NavigationStateTest {
         columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.AT_MOST));
         columns.layout(0, 0, 900, columns.getMeasuredHeight());
-        assertTrue(activity.findViewById(R.id.settings_theme).requestFocus());
+        assertTrue(activity.findViewById(R.id.settings_font).requestFocus());
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
-        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_theme);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_font);
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);

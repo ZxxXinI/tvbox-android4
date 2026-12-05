@@ -1,5 +1,6 @@
 package com.tvbox.android44.feature.main;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.SparseBooleanArray;
@@ -28,6 +29,8 @@ import com.tvbox.android44.common.PageFocusState;
 import com.tvbox.android44.common.BaseActivity;
 import com.tvbox.android44.feature.history.HistoryFragment;
 import com.tvbox.android44.feature.home.HomeFragment;
+import com.tvbox.android44.feature.live.LiveTvActivity;
+import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 import com.tvbox.android44.feature.recommend.RecommendFragment;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.settings.SettingsFragment;
@@ -74,10 +77,14 @@ public class MainActivity extends BaseActivity {
         bindNav(R.id.nav_history, Tab.HISTORY);
         bindNav(R.id.nav_search, Tab.SEARCH);
         bindNav(R.id.nav_recommend, Tab.RECOMMEND);
+        bindNav(R.id.nav_live_tv, Tab.LIVE_TV);
+        bindNav(R.id.nav_platform_live, Tab.PLATFORM_LIVE);
         bindNav(R.id.nav_settings, Tab.SETTINGS);
         decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
         decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
         decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
+        decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
+        decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
         decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
         TextView logo = findViewById(R.id.nav_logo);
         logo.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 24), null, null, null);
@@ -233,8 +240,14 @@ public class MainActivity extends BaseActivity {
 
     private void selectTab(Tab tab, boolean fromUser, int focusId) {
         if (tab == Tab.LIVE_TV || tab == Tab.PLATFORM_LIVE) {
-            // 直播功能暂时隐藏，防止恢复状态、数字键或其他调用绕过界面入口。
-            selectTab(Tab.HOME, false);
+            if (fromUser) {
+                lastBackAt = 0;
+                closeOnboardingPicker();
+                startActivity(new Intent(this,
+                        tab == Tab.LIVE_TV ? LiveTvActivity.class : PlatformLiveActivity.class));
+            } else {
+                selectTab(Tab.HOME, false);
+            }
             return;
         }
         searchFromRecommend = false;
@@ -402,6 +415,12 @@ public class MainActivity extends BaseActivity {
             case KeyEvent.KEYCODE_3:
             case KeyEvent.KEYCODE_NUMPAD_3:
                 return Tab.RECOMMEND;
+            case KeyEvent.KEYCODE_4:
+            case KeyEvent.KEYCODE_NUMPAD_4:
+                return Tab.LIVE_TV;
+            case KeyEvent.KEYCODE_5:
+            case KeyEvent.KEYCODE_NUMPAD_5:
+                return Tab.PLATFORM_LIVE;
             case KeyEvent.KEYCODE_6:
             case KeyEvent.KEYCODE_NUMPAD_6:
                 return Tab.SETTINGS;

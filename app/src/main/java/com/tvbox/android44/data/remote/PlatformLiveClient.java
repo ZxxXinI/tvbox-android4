@@ -2,6 +2,8 @@ package com.tvbox.android44.data.remote;
 
 import androidx.annotation.Nullable;
 
+import com.tvbox.android44.common.AppConstants;
+
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -237,7 +239,7 @@ public class PlatformLiveClient {
 
     private String get(String path, @Nullable CancelScope scope) throws IOException {
         Request request = new Request.Builder().url(baseUrl + path).get().build();
-        return HttpExecutor.executeForString(HttpClients.withTimeout(12000L), request, scope);
+        return HttpExecutor.executeForString(HttpClients.withTimeout(path.startsWith("/v1/live/resolve?") ? 12000L : AppConstants.LIVE_LIST_TIMEOUT_MS), request, scope);
     }
 
     private static JsonObject parseObjectOrWrap(String body) throws IOException {

@@ -9,6 +9,32 @@
     <string name="nav_recommend_shortcut">推荐(3)</string>
     <string name="nav_live_tv">电视</string>
     <string name="nav_platform_live">直播</string>
+    <string name="nav_live_tv_shortcut">电视(4)</string>
+    <string name="nav_platform_live_shortcut">直播(5)</string>
+    <string name="platform_live_title">平台直播</string>
+    <string name="live_source_address">频道源</string>
+    <string name="platform_source_address">服务地址</string>
+    <string name="live_address_hint">http:// 或 https:// 开头</string>
+    <string name="live_address_invalid">请输入有效的 HTTP 或 HTTPS 地址</string>
+    <string name="live_channels_empty">频道源没有可用频道。可更换频道源后重试。</string>
+    <string name="live_channels_error">频道加载失败。请重试或检查频道源。</string>
+    <string name="platform_sites_error">平台列表加载失败（%1$s）。请重试或检查服务地址。</string>
+    <string name="platform_rooms_retry">加载更多失败，按确认重试</string>
+    <string name="live_back_up">返回上一级</string>
+    <string name="live_channels_button">频道</string>
+    <string name="live_tv_controls">电视设置</string>
+    <string name="live_refresh_channels">刷新频道</string>
+    <string name="live_refreshing_channels">正在刷新频道…</string>
+    <string name="live_refresh_failed">频道刷新失败，保留当前列表</string>
+    <string name="live_channel_unavailable">当前频道的线路暂不可用</string>
+    <string name="live_other_channel">换台</string>
+    <string name="live_catalog_heading">直播间</string>
+    <string name="platform_load_more">加载更多</string>
+    <string name="platform_empty_rooms">这个分类暂无直播间，可切换分类或重试。</string>
+    <string name="platform_switch_line">换线路</string>
+    <string name="platform_line_status">线路 %1$d/%2$d</string>
+    <string name="platform_retry_play">重试播放</string>
+    <string name="platform_back_to_rooms">返回直播间列表</string>
     <string name="nav_settings">设置</string>
     <string name="nav_settings_shortcut">设置(6)</string>
     <string name="loading">正在加载…</string>
@@ -62,13 +88,6 @@
     <string name="player_menu_shortcut">菜单</string>
     <string name="retry_current">重试当前</string>
     <string name="back_detail">返回详情</string>
-    <string name="theme_cinema">影院</string>
-    <string name="nav_history_vertical">历\n史</string>
-    <string name="nav_search_vertical">搜\n索</string>
-    <string name="nav_recommend_vertical">推\n荐</string>
-    <string name="nav_live_tv_vertical">电\n视</string>
-    <string name="nav_platform_live_vertical">直\n播</string>
-    <string name="nav_settings_vertical">设\n置</string>
     <string name="play">播放</string>
     <string name="detail">详情</string>
     <string name="channel_list_hint">频道列表（确认键关闭）</string>
@@ -124,7 +143,6 @@
     <string name="source_picker_changed">视频源列表已更新，请重新测速或选择。</string>
     <string name="settings_title">设置</string>
     <string name="settings_back_home">返回首页</string>
-    <string name="settings_theme_title">界面主题</string>
     <string name="settings_font_title">字体大小</string>
     <string name="settings_video_group">视频接口</string>
     <string name="settings_home_source">首页数据源</string>
@@ -135,10 +153,8 @@
     <string name="settings_row_arrow">›</string>
     <string name="settings_about">关于</string>
     <string name="settings_open_source_label">开源项目</string>
-    <string name="settings_open_source_url" translatable="false">https://github.com/ZxxXinI/tvbox</string>
+    <string name="settings_open_source_url" translatable="false">https://github.com/ZxxXinI/tvbox-android4</string>
     <string name="settings_qq_group">QQ群：734624519</string>
-    <string name="theme_label">主题：%1$s</string>
-    <string name="theme_default">默认</string>
     <string name="font_label">字体：%1$s</string>
     <string name="font_large">大</string>
     <string name="font_xlarge">超大</string>
@@ -183,7 +199,6 @@
     <string name="search_phone_hint">手机与电视需在同一局域网。扫码输入片名后电视直接搜索，二维码 5 分钟内可用一次。</string>
     <string name="home_continue_title">继续观看</string>
     <string name="home_continue_episode">第%1$d集</string>
-    <string name="home_continue_percent">%1$d%%</string>
     <string name="home_continue_subtitle">%1$s · %2$s</string>
     <string name="detail_description_title">影片简介</string>
     <string name="detail_description_expand">展开简介</string>
