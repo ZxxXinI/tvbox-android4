@@ -22,47 +22,43 @@ public class BufferJudgerTest {
     }
 
     @Test
-    public void vodContinuous_over5s_verdict() {
+    public void startupAndPlaybackUseSeparateDeadlines() {
         FakeClock clock = new FakeClock();
         BufferJudger judger = new BufferJudger(BufferJudger.Mode.VOD, clock);
-
         assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
-        clock.advance(4999);
+        clock.advance(9999);
+        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
+        clock.advance(1);
+        assertEquals(BufferJudger.Verdict.STARTUP, judger.onBufferingChanged(true));
+        clock.advance(20000);
+        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
+        judger.onReady();
+        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
+        clock.advance(14999);
         assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
         clock.advance(1);
         assertEquals(BufferJudger.Verdict.CONTINUOUS, judger.onBufferingChanged(true));
     }
 
     @Test
-    public void vodFrequent_3shortBuffersInWindow() {
+    public void readyAndPauseResetTheVodWait() {
         FakeClock clock = new FakeClock();
-        BufferJudger judger = new BufferJudger(BufferJudger.Mode.VOD, clock);
-
-        for (int i = 0; i < 2; i++) {
+        BufferJudger judger = new BufferJudger(BufferJudger.Mode.VOD, clock, 2000L, 5000L);
+        judger.onReady();
+        for (int i = 0; i < 5; i++) {
+            judger.onBufferingChanged(true);
+            clock.advance(4900);
             assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
-            clock.advance(1000);
-            assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(false));
-            clock.advance(1000);
+            judger.onReady();
         }
-        // 第 3 次短缓冲结束 → FREQUENT
+        judger.onBufferingChanged(true);
+        clock.advance(4900);
+        judger.onPaused(true);
+        clock.advance(5000);
+        judger.onPaused(false);
         assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
-        clock.advance(1000);
-        assertEquals(BufferJudger.Verdict.FREQUENT, judger.onBufferingChanged(false));
-    }
-
-    @Test
-    public void vodCumulative_twoLongBuffers() {
-        FakeClock clock = new FakeClock();
-        BufferJudger judger = new BufferJudger(BufferJudger.Mode.VOD, clock);
-
-        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
-        clock.advance(4500);
-        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(false));
-        clock.advance(500);
-        assertEquals(BufferJudger.Verdict.NONE, judger.onBufferingChanged(true));
-        clock.advance(4500);
-        // 累计 9000ms ≥ 8000ms 且次数 2 < 3 → CUMULATIVE
-        assertEquals(BufferJudger.Verdict.CUMULATIVE, judger.onBufferingChanged(false));
+        clock.advance(5000);
+        assertEquals(BufferJudger.Verdict.CONTINUOUS, judger.onBufferingChanged(true));
     }
 
     @Test

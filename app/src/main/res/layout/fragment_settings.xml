@@ -94,6 +94,18 @@
                         android:text="@string/settings_default_intro" />
 
                     <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_vod_wait"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_vod_wait" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_vod_ad_skip"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_vod_ad_skip" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_stats"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

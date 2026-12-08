@@ -20,8 +20,13 @@ import java.util.Map;
 final class VodMediaSources implements DataSource.Factory {
     private final DataSource.Factory delegate;
     private volatile String contentType = "";
+    private final boolean adSkipEnabled;
+    private HlsAdSkipper adSkipper;
 
-    VodMediaSources(DataSource.Factory delegate) { this.delegate = delegate; }
+    VodMediaSources(DataSource.Factory delegate, boolean adSkipEnabled) {
+        this.delegate = delegate;
+        this.adSkipEnabled = adSkipEnabled;
+    }
 
     static boolean isHls(String url) {
         String path = Uri.parse(url).getPath();
@@ -30,8 +35,15 @@ final class VodMediaSources implements DataSource.Factory {
 
     MediaSource create(String url, boolean hls) {
         MediaItem item = MediaItem.fromUri(url);
-        return hls ? new HlsMediaSource.Factory(this).createMediaSource(item)
-                : new ProgressiveMediaSource.Factory(this).createMediaSource(item);
+        adSkipper = hls && adSkipEnabled ? new HlsAdSkipper() : null;
+        if (!hls) return new ProgressiveMediaSource.Factory(this).createMediaSource(item);
+        HlsMediaSource.Factory factory = new HlsMediaSource.Factory(this);
+        if (adSkipper != null) factory.setPlaylistParserFactory(adSkipper);
+        return factory.createMediaSource(item);
+    }
+
+    long adSkipTarget(long positionMs, long durationMs, long nowMs) {
+        return adSkipper == null ? -1 : adSkipper.skipTarget(positionMs, durationMs, nowMs);
     }
 
     boolean shouldFallback(PlaybackException error, boolean currentHls) {

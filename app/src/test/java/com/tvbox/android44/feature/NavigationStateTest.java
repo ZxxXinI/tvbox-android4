@@ -622,6 +622,35 @@ public class NavigationStateTest {
         assertTrue(settings.findViewById(R.id.settings_ai_key).isFocusable());
     }
 
+    @Test @Config(sdk = {16, 28})
+    public void settingsSaveSeparateVodWaitsAndExplicitAdOptIn() {
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        SettingsRepository preferences = TvBoxApp.get().settings();
+        assertEquals(10, preferences.vodStartupWaitSeconds());
+        assertEquals(15, preferences.vodBufferWaitSeconds());
+        assertFalse(preferences.vodAdSkip());
+
+        activity.findViewById(R.id.settings_vod_wait).performClick();
+        androidx.appcompat.app.AlertDialog dialog = (androidx.appcompat.app.AlertDialog)
+                org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        android.widget.EditText startup = dialog.findViewById(R.id.vod_startup_seconds);
+        android.widget.EditText buffer = dialog.findViewById(R.id.vod_buffer_seconds);
+        startup.setText("20");
+        buffer.setText("3");
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        assertTrue(dialog.isShowing());
+        assertEquals(10, preferences.vodStartupWaitSeconds());
+        buffer.setText("24");
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        assertFalse(dialog.isShowing());
+        assertEquals(20, preferences.vodStartupWaitSeconds());
+        assertEquals(24, preferences.vodBufferWaitSeconds());
+        activity.findViewById(R.id.settings_vod_ad_skip).performClick();
+        assertTrue(preferences.vodAdSkip());
+    }
+
     @Test @Config(sdk = {16, 19, 23, 28}, qualifiers = "w500dp-h360dp-land")
     public void settingsRemoteFocusFollowsVisibleRowsAndDoesNotJumpByGeometry() {
         controller.get().selectTab(MainActivity.Tab.SETTINGS, true);
@@ -637,6 +666,8 @@ public class NavigationStateTest {
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_wait);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_ad_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);

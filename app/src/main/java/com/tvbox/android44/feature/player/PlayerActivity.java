@@ -158,6 +158,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private final List<String> triedLines = new ArrayList<String>();
     private BufferJudger judger;
     private boolean readyRecorded;
+    private static final String STATE_SPEED_INDEX = "speed_index";
     private int speedIndex = 2; // 1.0x
     private boolean lastLineFailed;
     private AudioManager audioManager;
@@ -193,6 +194,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         historyPlayback = resumeHistory != null;
         if (savedInstanceState != null) {
             restoringSession = true;
+            int restoredSpeed = savedInstanceState.getInt(STATE_SPEED_INDEX, speedIndex);
+            if (restoredSpeed >= 0 && restoredSpeed < AppConstants.SPEED_SEQUENCE.length) {
+                speedIndex = restoredSpeed;
+            }
             WatchHistoryItem snapshot = (WatchHistoryItem) savedInstanceState.getSerializable(EXTRA_HISTORY_ITEM);
             if (snapshot != null) {
                 resumeHistory = snapshot;
@@ -247,8 +252,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             public void onSeekTo(int progressPercent) {
                 if (player != null && player.getDuration() > 0) {
                     introPending = false;
-                    player.seekTo(player.getDuration() * progressPercent / 1000);
                     judger.onSeekPerformed();
+                    player.seekTo(player.getDuration() * progressPercent / 1000);
                 }
             }
         });
@@ -289,7 +294,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
             @Override
             public void onLongPressUp() {
-                applySpeed(speedIndex);
+                applySpeed();
+                hideHint();
             }
 
             @Override
@@ -311,8 +317,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             public void onHorizontalDragEnd() {
                 if (seekTargetFromDrag >= 0 && player != null) {
                     introPending = false;
-                    player.seekTo(seekTargetFromDrag);
                     judger.onSeekPerformed();
+                    player.seekTo(seekTargetFromDrag);
                     hideHint();
                 }
                 seekTargetFromDrag = -1;
@@ -345,12 +351,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }).bind(playerView);
 
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-        judger = new BufferJudger(BufferJudger.Mode.VOD, new BufferJudger.Clock() {
-            @Override
-            public long now() {
-                return playbackTime();
-            }
-        });
+        SettingsRepository playbackSettings = TvBoxApp.get().settings();
+        judger = new BufferJudger(BufferJudger.Mode.VOD, this::playbackTime,
+                playbackSettings.vodStartupWaitSeconds() * 1000L,
+                playbackSettings.vodBufferWaitSeconds() * 1000L);
 
         findViewById(R.id.player_error_retry).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -603,7 +607,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             return;
         }
         if (stopped) return;
-        mediaSources = new VodMediaSources(buildDataSourceFactory());
+        mediaSources = new VodMediaSources(buildDataSourceFactory(), TvBoxApp.get().settings().vodAdSkip());
         mediaHls = VodMediaSources.isHls(currentEpisode.url);
         mediaFallbackUsed = false;
         readyRecorded = false;
@@ -619,7 +623,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         controller.setPlayIntent(playWhenReady);
         player.setPlayWhenReady(playWhenReady);
         player.prepare();
-        applySpeed(speedIndex);
+        applySpeed();
         requestAudioFocus();
         registerNoisy();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -628,7 +632,6 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         controller.setTitles(getString(R.string.tv_player_title, movie.name, displayEpisode + 1),
                 getString(R.string.tv_player_line, currentSource.sourceName));
         updateIntroLabel();
-        controller.setSpeedLabel(AppConstants.SPEED_SEQUENCE[speedIndex]);
         if (optionsDialog == null) {
             controller.show();
             if (controllerWasShown) controller.focusCurrentControl();
@@ -664,10 +667,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         }
         switch (state) {
             case Player.STATE_READY:
-                Player active = player;
-                judger.onPaused(!player.getPlayWhenReady());
-                onBufferingChanged(false);
-                if (player != active) return;
+                judger.onReady();
                 buffering.setVisibility(View.GONE);
                 if (!readyRecorded) {
                     readyRecorded = true;
@@ -740,6 +740,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private static String verdictName(BufferJudger.Verdict v) {
         switch (v) {
+            case STARTUP:
+                return "首次加载超时";
             case CONTINUOUS:
                 return "连续缓冲";
             case FREQUENT:
@@ -1016,24 +1018,25 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         long target = Math.max(0, Math.min(player.getCurrentPosition() + delta,
                 player.getDuration() - 500));
         introPending = false;
-        player.seekTo(target);
         judger.onSeekPerformed();
+        player.seekTo(target);
         showHint(getString(delta > 0 ? R.string.player_seek_forward : R.string.player_seek_backward,
                 AppConstants.SEEK_STEP_MS / 1000));
     }
 
     private void cycleSpeed() {
         speedIndex = (speedIndex + 1) % AppConstants.SPEED_SEQUENCE.length;
-        applySpeed(speedIndex);
+        applySpeed();
+        showHint(getString(R.string.player_speed, String.format(java.util.Locale.US, "%.2f",
+                AppConstants.SPEED_SEQUENCE[speedIndex])));
     }
 
-    private void applySpeed(int index) {
-        float speed = AppConstants.SPEED_SEQUENCE[index];
+    private void applySpeed() {
+        float speed = AppConstants.SPEED_SEQUENCE[speedIndex];
         if (player != null) {
             player.setPlaybackParameters(new PlaybackParameters(speed));
         }
         controller.setSpeedLabel(speed);
-        showHint(getString(R.string.player_speed, String.valueOf(speed)));
     }
 
     // ===== 遥控器按键 =====
@@ -1229,7 +1232,19 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void updateUiTime() {
         if (player != null) {
-            controller.updateTime(player.getCurrentPosition(), player.getDuration());
+            long position = player.getCurrentPosition();
+            long duration = player.getDuration();
+            if (player.isPlaying() && player.isCurrentMediaItemSeekable() && !controller.isScrubbing()
+                    && seekTargetFromDrag < 0 && mediaSources != null) {
+                long skipTo = mediaSources.adSkipTarget(position, duration, playbackTime());
+                if (skipTo >= 0) {
+                    judger.onSeekPerformed();
+                    player.seekTo(skipTo);
+                    showHint(getString(R.string.player_ad_skipped));
+                    position = skipTo;
+                }
+            }
+            controller.updateTime(position, duration);
         }
     }
 
@@ -1325,6 +1340,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
         out.putBoolean(STATE_INTRO_PENDING, introPending);
+        out.putInt(STATE_SPEED_INDEX, speedIndex);
         WatchHistoryItem snapshot = sessionSnapshot();
         if (snapshot != null) out.putSerializable(EXTRA_HISTORY_ITEM, snapshot);
     }

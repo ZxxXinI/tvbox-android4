@@ -158,6 +158,10 @@ public class PlayerControllerView {
         }
     }
 
+    boolean isScrubbing() {
+        return dragging;
+    }
+
     public void updateTime(long positionMs, long durationMs) {
         if (!dragging) {
             if (durationMs > 0) {

@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.google.gson.Gson;
 import com.google.gson.reflect.TypeToken;
 import com.tvbox.android44.BuildConfig;
+import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.domain.model.AiProvider;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.data.repository.VideoSourceCatalogRepository;
@@ -58,6 +59,9 @@ public class SettingsRepository {
     private static final String MODEL_PREFIX = "ai_profile_model_";
     private static final String KEY_PREFIX = "ai_profile_key_";
     private static final String KEY_AUTO_LINE = "auto_line_switch";
+    private static final String KEY_VOD_STARTUP_WAIT = "vod_startup_wait_seconds";
+    private static final String KEY_VOD_BUFFER_WAIT = "vod_buffer_wait_seconds";
+    private static final String KEY_VOD_AD_SKIP = "vod_ad_skip";
     private static final String KEY_PICTURE_MODE = "picture_mode";
     private static final String KEY_INTRO_DEFAULT = "intro_skip_seconds";
     private static final String INTRO_OVERRIDE_PREFIX = "intro_skip_";
@@ -331,6 +335,35 @@ public class SettingsRepository {
 
     public void setAutoLineSwitch(boolean value) {
         prefs.edit().putBoolean(KEY_AUTO_LINE, value).apply();
+    }
+
+    public int vodStartupWaitSeconds() {
+        return boundVodWait(prefs.getInt(KEY_VOD_STARTUP_WAIT, AppConstants.VOD_STARTUP_WAIT_SECONDS),
+                AppConstants.VOD_STARTUP_WAIT_MIN_SECONDS);
+    }
+
+    public int vodBufferWaitSeconds() {
+        return boundVodWait(prefs.getInt(KEY_VOD_BUFFER_WAIT, AppConstants.VOD_BUFFER_WAIT_SECONDS),
+                AppConstants.VOD_BUFFER_WAIT_MIN_SECONDS);
+    }
+
+    public void setVodWaitSeconds(int startup, int buffer) {
+        prefs.edit()
+                .putInt(KEY_VOD_STARTUP_WAIT, boundVodWait(startup, AppConstants.VOD_STARTUP_WAIT_MIN_SECONDS))
+                .putInt(KEY_VOD_BUFFER_WAIT, boundVodWait(buffer, AppConstants.VOD_BUFFER_WAIT_MIN_SECONDS))
+                .apply();
+    }
+
+    private static int boundVodWait(int seconds, int minimum) {
+        return Math.max(minimum, Math.min(seconds, AppConstants.VOD_WAIT_MAX_SECONDS));
+    }
+
+    public boolean vodAdSkip() {
+        return prefs.getBoolean(KEY_VOD_AD_SKIP, false);
+    }
+
+    public void setVodAdSkip(boolean value) {
+        prefs.edit().putBoolean(KEY_VOD_AD_SKIP, value).apply();
     }
 
     public boolean checkUpdateOnStart() {

@@ -52,15 +52,16 @@ public final class AppConstants {
     /** 手动 seek 后的卡顿判断冷却（毫秒）。 */
     public static final long SEEK_COOLDOWN_MS = 3 * 1000L;
     /** 倍速固定循环序列。 */
-    public static final float[] SPEED_SEQUENCE = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f};
+    public static final float[] SPEED_SEQUENCE = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 3.0f};
     /** 控制层自动隐藏（毫秒）。 */
     public static final long CONTROLLER_HIDE_DELAY_MS = 5 * 1000L;
 
     // ===== 卡顿判断（点播） =====
-    public static final long VOD_CONTINUOUS_BUFFER_MS = 5 * 1000L;
-    public static final int VOD_FREQUENT_BUFFER_COUNT = 3;
-    public static final long VOD_FREQUENT_WINDOW_MS = 60 * 1000L;
-    public static final long VOD_CUMULATIVE_BUFFER_MS = 8 * 1000L;
+    public static final int VOD_STARTUP_WAIT_SECONDS = 10;
+    public static final int VOD_BUFFER_WAIT_SECONDS = 15;
+    public static final int VOD_STARTUP_WAIT_MIN_SECONDS = 1;
+    public static final int VOD_BUFFER_WAIT_MIN_SECONDS = 4;
+    public static final int VOD_WAIT_MAX_SECONDS = 120;
 
     // ===== 卡顿判断（电视直播） =====
     public static final long LIVE_CONTINUOUS_BUFFER_MS = 6 * 1000L;

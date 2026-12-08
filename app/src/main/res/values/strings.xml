@@ -261,4 +261,11 @@
     <string name="tv_player_line">线路 · %1$s</string>
     <string name="tv_player_intro">片头 · %1$s</string>
     <string name="tv_release_version">v%1$s</string>
+    <string name="settings_vod_wait">点播换线等待</string>
+    <string name="settings_vod_wait_value">首次 %1$d 秒 · 播中 %2$d 秒</string>
+    <string name="settings_vod_startup_wait">首次加载（秒）</string>
+    <string name="settings_vod_buffer_wait">播中单次缓冲（秒）</string>
+    <string name="settings_vod_wait_range">请输入 %1$d–%2$d 秒</string>
+    <string name="settings_vod_ad_skip">点播去广告（实验）</string>
+    <string name="player_ad_skipped">已跳过识别到的广告片段</string>
 </resources>

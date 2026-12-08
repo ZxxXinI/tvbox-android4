@@ -770,3 +770,22 @@
 
 - [GitHub](https://github.com/ZxxXinI/tvbox-android4/releases/tag/v0.0.9) 源码标签为 `775fd59`，[Gitee](https://gitee.com/zhen-xin/tvbox-android4/releases/tag/v0.0.9) 标签为 `6291c5f`，两个标签的文件树相同。
 - GitHub 直链、加速地址、Gitee 镜像均通过匿名下载并核对安装包大小、SHA-256。发行版与仓库使用同一份 `update.json`，加速地址和 Gitee APK 地址共用同一 SHA-256 和大小校验。
+
+### 2026-12-08 07:34 修复 Android 4.x 资源测速的 TLS 兼容性
+
+- `HttpClients.java` 为 API 16–19 增补两组 ECDHE-ECDSA AES-CBC 套件，保持 TLS 1.2、证书和主机名校验。API 20 及以上继续使用原配置。
+- `HttpClientsTest.java` 校验旧版套件只增加两项及新版默认配置。Release 构建、49 项专项测试和 Release Lint 通过。
+- Android 4.1.2、4.2.2、4.3.1 的可用源均由 6/21 恢复至 18/21。Android 16 对照为 18/21。原因、测试范围、日志和测试包见 [TLS 兼容报告](docs/36-Android4资源测速TLS兼容报告.md)。
+
+### 2026-12-08 08:20 优化点播换线与倍速，增加实验去广告
+
+- 对照主版 TVBox v1.4.5。点播自动换线独立计算首次加载和播中单次缓冲，默认 10 秒和 15 秒。设置保存在「设置 → 播放管家」。暂停和跳转重置计时，换线沿用同集播放位置和已选倍速。
+- 播放控制栏的倍速菜单及快捷键新增 2.50x 和 3.00x。设置中的「点播去广告（实验）」默认关闭，开启后对符合条件且有显式标记的 HLS 插播片段执行跳过，沿用原有时间轴。详见 [播放器设置](docs/33-播放器设置.md)。
+- 播放器、换线、设置、首页和直播专项共 161 项通过。Release Lint 为 0 错误、62 警告。Android 4.1.2 模拟器通过签名 APK 覆盖安装和冷启动，数字 6 可进入设置，两项新设置与超时弹窗的默认值正常显示。真实片源的换线、倍速和去广告效果待设备验收。
+- [原签名 Release 测试包](dist/TVBox4.1+-v0.0.9-vod-playback-release-test.apk) 沿用 v0.0.9（versionCode 10），最低 API 16，大小 3,093,160 字节，SHA-256 为 `e1e610c75dcc40aeb3d2c4a0d7931baf5b3720903f007e8971c95c6cd537027d`。
+
+### 2026-12-08 08:57 v0.0.10 发布构建
+
+- `app/build.gradle` 将版本递增至 v0.0.10（versionCode 11），保持包名和最低 API 16。`README.md`、`CHANGELOG.md` 和当前基线同步说明 Android 4.x TLS 修复、点播换线、倍速和实验去广告。
+- 全量 Debug 初测 503 项，491 项通过，5 项 Windows 存储测试失败，6 项首页备用源测试报告重复请求，另有 1 项启动更新测试受到首次测速弹窗时序影响。`StartupUpdateFlowTest.java` 将 OTA 用例设置为已完成首次测速，OTA、播放器、兼容性等 199 项专项复测全部通过。发布脚本 17 项通过，Release Lint 为 0 错误、62 警告。
+- 正式 Release 沿用已公开旧版的兼容签名，已比对证书及 v1 签名。Android 4.1.2 模拟器从公开 v0.0.9 覆盖安装并冷启动成功。安装包大小为 3,093,180 字节，SHA-256 为 `c983a789bc361d67823905ffaa665a6b26095c772d0af909491ab101e8a34a15`。实际播放和投影设备验收可继续参考 [播放器设置](docs/33-播放器设置.md)。

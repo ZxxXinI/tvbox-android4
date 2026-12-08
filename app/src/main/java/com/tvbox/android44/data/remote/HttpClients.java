@@ -4,8 +4,12 @@ import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.AppExecutors;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import okhttp3.CipherSuite;
 import okhttp3.ConnectionSpec;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
@@ -30,11 +34,8 @@ public final class HttpClients {
     }
 
     public static void init(AppExecutors executors) {
-        okhttp3.OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .connectionSpecs(java.util.Arrays.<ConnectionSpec>asList(
-                        ConnectionSpec.MODERN_TLS,
-                        ConnectionSpec.COMPATIBLE_TLS,
-                        ConnectionSpec.CLEARTEXT))
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectionSpecs(connectionSpecs(android.os.Build.VERSION.SDK_INT))
                 .connectTimeout(AppConstants.HTTP_CONNECT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .readTimeout(AppConstants.HTTP_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 .writeTimeout(AppConstants.HTTP_READ_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -80,6 +81,21 @@ public final class HttpClients {
                     }
                 })
                 .build();
+    }
+
+    static List<ConnectionSpec> connectionSpecs(int sdkInt) {
+        ConnectionSpec modern = ConnectionSpec.MODERN_TLS;
+        if (sdkInt < 20) {
+            // Jelly Bean and KitKat support these ECDSA suites, but not ECDSA with AES-GCM.
+            // OkHttp 3.12 omits both from its default list.
+            List<CipherSuite> suites = new ArrayList<>(modern.cipherSuites());
+            suites.add(CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA);
+            suites.add(CipherSuite.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA);
+            modern = new ConnectionSpec.Builder(modern)
+                    .cipherSuites(suites.toArray(new CipherSuite[0]))
+                    .build();
+        }
+        return Arrays.asList(modern, ConnectionSpec.COMPATIBLE_TLS, ConnectionSpec.CLEARTEXT);
     }
 
     /** 系统默认信任锚（仅用于配合自定义 SSLSocketFactory，校验行为不变）。 */

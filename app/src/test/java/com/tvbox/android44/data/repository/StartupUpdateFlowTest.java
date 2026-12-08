@@ -43,6 +43,7 @@ public class StartupUpdateFlowTest {
         void configure(String source, String manifest) {
             localSettings = new TestSettings(new ApiLine("local", "测试源", source, false));
             localSettings.setCheckUpdateOnStart(true);
+            localSettings.markHomeSourcePromptHandled();
             localMovies = new MovieRepository(executors().network(), executors().sourceRequests());
             localUpdates = new CountingUpdates(this, manifest);
         }

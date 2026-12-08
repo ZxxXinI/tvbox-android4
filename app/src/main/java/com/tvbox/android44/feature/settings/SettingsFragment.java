@@ -31,6 +31,7 @@ import com.tvbox.android44.R;
 import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.feature.player.PlayerOptionsDialog;
 import com.tvbox.android44.app.TvBoxApp;
+import com.tvbox.android44.common.AppConstants;
 import com.tvbox.android44.common.FocusUtils;
 import com.tvbox.android44.common.Result;
 import com.tvbox.android44.common.TvDialogs;
@@ -62,7 +63,8 @@ public class SettingsFragment extends Fragment {
     private static final int REQUEST_SAVE_APK_STORAGE = 4107;
     private static final int[] LEFT_ROWS = {
             R.id.settings_font, R.id.settings_auto_line,
-            R.id.settings_intro_skip, R.id.settings_stats, R.id.settings_stats_clear
+            R.id.settings_intro_skip, R.id.settings_vod_wait, R.id.settings_vod_ad_skip,
+            R.id.settings_stats, R.id.settings_stats_clear
     };
     private static final int[] RIGHT_ROWS = {
             R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr,
@@ -80,7 +82,9 @@ public class SettingsFragment extends Fragment {
     private SettingsRow btnAiQr;
     private SettingsRow btnAutoLine;
     private SettingsRow btnIntroSkip;
-    private android.app.Dialog introDialog;
+    private SettingsRow btnVodWait;
+    private SettingsRow btnVodAdSkip;
+    private android.app.Dialog playbackSettingsDialog;
     private SettingsRow btnCheckToggle;
     private SettingsRow btnUpdateAction;
     private TextView otaStatus;
@@ -131,11 +135,19 @@ public class SettingsFragment extends Fragment {
         btnIntroSkip = root.findViewById(R.id.settings_intro_skip);
         btnIntroSkip.setOnClickListener(v -> {
             SettingsRepository settings = TvBoxApp.get().settings();
-            introDialog = PlayerOptionsDialog.editDefaultIntro(requireActivity(), settings.defaultIntroSeconds(), seconds -> {
+            playbackSettingsDialog = PlayerOptionsDialog.editDefaultIntro(requireActivity(), settings.defaultIntroSeconds(), seconds -> {
                 settings.setDefaultIntroSeconds(seconds);
                 if (getView() != null) refresh();
             });
-            introDialog.setOnDismissListener(dialog -> introDialog = null);
+            playbackSettingsDialog.setOnDismissListener(dialog -> playbackSettingsDialog = null);
+        });
+        btnVodWait = root.findViewById(R.id.settings_vod_wait);
+        btnVodWait.setOnClickListener(v -> editVodWait());
+        btnVodAdSkip = root.findViewById(R.id.settings_vod_ad_skip);
+        btnVodAdSkip.setOnClickListener(v -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setVodAdSkip(!settings.vodAdSkip());
+            refresh();
         });
         btnCheckToggle = root.findViewById(R.id.settings_check_toggle);
         btnUpdateAction = root.findViewById(R.id.settings_update_action);
@@ -379,6 +391,47 @@ public class SettingsFragment extends Fragment {
                 && button.isEnabled() && button.requestFocus();
     }
 
+    private void editVodWait() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        View form = getLayoutInflater().inflate(R.layout.dialog_vod_buffer_wait, null);
+        android.widget.EditText startup = form.findViewById(R.id.vod_startup_seconds);
+        android.widget.EditText buffer = form.findViewById(R.id.vod_buffer_seconds);
+        startup.setText(String.valueOf(settings.vodStartupWaitSeconds()));
+        buffer.setText(String.valueOf(settings.vodBufferWaitSeconds()));
+        AlertDialog dialog = new AlertDialog.Builder(requireContext(), R.style.TvDialog)
+                .setTitle(R.string.settings_vod_wait)
+                .setView(form)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.confirm, null)
+                .create();
+        playbackSettingsDialog = dialog;
+        dialog.setOnDismissListener(v -> playbackSettingsDialog = null);
+        dialog.show();
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int startupSeconds = readWaitSeconds(startup, AppConstants.VOD_STARTUP_WAIT_MIN_SECONDS);
+            if (startupSeconds < 0) return;
+            int bufferSeconds = readWaitSeconds(buffer, AppConstants.VOD_BUFFER_WAIT_MIN_SECONDS);
+            if (bufferSeconds < 0) return;
+            settings.setVodWaitSeconds(startupSeconds, bufferSeconds);
+            dialog.dismiss();
+            refresh();
+        });
+    }
+
+    private int readWaitSeconds(android.widget.EditText input, int minimum) {
+        int seconds;
+        try {
+            seconds = Integer.parseInt(input.getText().toString().trim());
+        } catch (NumberFormatException ignored) {
+            seconds = -1;
+        }
+        if (seconds >= minimum && seconds <= AppConstants.VOD_WAIT_MAX_SECONDS) return seconds;
+        input.setError(getString(R.string.settings_vod_wait_range, minimum, AppConstants.VOD_WAIT_MAX_SECONDS));
+        input.requestFocus();
+        return -1;
+    }
+
     private void refresh() {
         SettingsRepository s = TvBoxApp.get().settings();
         String font = s.fontScale();
@@ -390,6 +443,9 @@ public class SettingsFragment extends Fragment {
         btnAiKey.setValue(SettingsRepository.maskKey(s.aiApiKey()));
         btnAutoLine.setValue(getString(s.autoLineSwitch() ? R.string.enabled : R.string.disabled));
         btnIntroSkip.setValue(PlayerOptionsDialog.introLabel(requireContext(), s.defaultIntroSeconds()));
+        btnVodWait.setValue(getString(R.string.settings_vod_wait_value,
+                s.vodStartupWaitSeconds(), s.vodBufferWaitSeconds()));
+        btnVodAdSkip.setValue(getString(s.vodAdSkip() ? R.string.enabled : R.string.disabled));
         btnCheckToggle.setValue(getString(s.checkUpdateOnStart() ? R.string.enabled : R.string.disabled));
         btnIptv.setText(getString(R.string.iptv_url_label, s.iptvUrl()));
         btnPlatform.setText(getString(R.string.platform_url_label, s.platformLiveUrl()));
@@ -1075,7 +1131,7 @@ public class SettingsFragment extends Fragment {
 
     @Override
     public void onStop() {
-        if (introDialog != null) introDialog.dismiss();
+        if (playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
         closeSourcePicker();
         // Activity 不可见时必须释放配置会话（文档 09 §5）
         stopConfigServer();
@@ -1088,7 +1144,7 @@ public class SettingsFragment extends Fragment {
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
-        if (hidden && introDialog != null) introDialog.dismiss();
+        if (hidden && playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
         if (!hidden && getView() != null) refresh();
         if (hidden) {
             closeSourcePicker();
@@ -1111,7 +1167,7 @@ public class SettingsFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
-        if (introDialog != null) introDialog.dismiss();
+        if (playbackSettingsDialog != null) playbackSettingsDialog.dismiss();
         closeSourcePicker();
         ++viewGeneration;
         if (updateHandle != null) {

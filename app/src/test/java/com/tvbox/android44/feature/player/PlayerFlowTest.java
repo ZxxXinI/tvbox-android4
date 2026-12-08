@@ -87,7 +87,7 @@ public class PlayerFlowTest {
                 case "isPlaying": return playWhenReady && state == Player.STATE_READY;
                 case "getCurrentPosition": case "getBufferedPosition": return position;
                 case "getDuration": case "getContentDuration": return duration;
-                case "isCurrentWindowSeekable": return true;
+                case "isCurrentWindowSeekable": case "isCurrentMediaItemSeekable": return true;
                 case "getCurrentTimeline": return Timeline.EMPTY;
                 case "getAvailableCommands": return Player.Commands.EMPTY;
                 case "getCurrentTracks": return Tracks.EMPTY;
@@ -338,8 +338,10 @@ public class PlayerFlowTest {
         assertEquals(2, (int) ReflectionHelpers.getField(player, "episodeIndex"));
         press(player, KeyEvent.KEYCODE_1); press(player, KeyEvent.KEYCODE_NUMPAD_1);
         assertEquals(0, (int) ReflectionHelpers.getField(player, "episodeIndex"));
-        press(player, KeyEvent.KEYCODE_MENU);
-        assertEquals(1.25f, player.current().parameters.speed, 0.001f);
+        for (float speed : new float[] {1.25f, 1.5f, 2f, 2.5f, 3f, 0.5f, 0.75f, 1f}) {
+            press(player, KeyEvent.KEYCODE_MENU);
+            assertEquals(speed, player.current().parameters.speed, 0.001f);
+        }
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
@@ -348,7 +350,10 @@ public class PlayerFlowTest {
         press(player, KeyEvent.KEYCODE_DPAD_CENTER);
         assertEquals(1.25f, player.current().parameters.speed, 0.001f);
         assertTrue(player.current().playWhenReady); assertEquals(1, player.players.size());
+        for (int repeat = 0; repeat < 4; repeat++) press(player, KeyEvent.KEYCODE_MENU);
+        assertEquals(3f, player.current().parameters.speed, 0.001f);
         selectPlaybackLine(player, 1);
+        assertEquals(3f, player.current().parameters.speed, 0.001f);
         assertTrue(line(player).endsWith("lineB")); assertEquals(2, player.players.size());
         assertTrue(player.findViewById(R.id.player_settings).hasFocus());
         assertTrue(player.current().playWhenReady);
@@ -427,18 +432,53 @@ public class PlayerFlowTest {
         assertTrue(button.hasFocus());
     }
 
+    @Test public void skipsConfirmedHlsRangeWhilePlayingAndUsesOriginalPosition() throws Exception {
+        app.settings().setVodAdSkip(true);
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                return new MockResponse().setBody(detail().replace(".mp4", ".m3u8"));
+            }
+        });
+        TestPlayerActivity activity = player();
+        VodMediaSources sources = ReflectionHelpers.getField(activity, "mediaSources");
+        HlsAdSkipper skipper = ReflectionHelpers.getField(sources, "adSkipper");
+        assertNotNull(skipper);
+        String playlist = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                + "#EXTINF:4,\nmain/a.ts\n#EXTINF:4,\nmain/b.ts\n"
+                + "#EXT-X-DISCONTINUITY\n# ppvod-ad-injected v1\n"
+                + "#EXTINF:4,\nad/a.ts\n#EXTINF:4,\nad/b.ts\n"
+                + "#EXT-X-DISCONTINUITY\n#EXTINF:4,\nmain/c.ts\n#EXT-X-ENDLIST\n";
+        skipper.createPlaylistParser().parse(android.net.Uri.parse("https://example.com/1.m3u8"),
+                new java.io.ByteArrayInputStream(playlist.getBytes("UTF-8")));
+        FakePlayer player = activity.current();
+        player.duration = 20000;
+        player.state(Player.STATE_READY);
+        player.position = 9000;
+        player.proxy.setPlayWhenReady(false);
+        activity.tick(500);
+        assertEquals(9000L, player.position);
+        player.proxy.setPlayWhenReady(true);
+        activity.tick(500);
+        assertEquals(16000L, player.position);
+        assertEquals(20000L, player.duration);
+    }
+
     @Test public void continuousBufferingSwitchesDespiteIsPlayingFalse() throws Exception {
         TestPlayerActivity player = player(); FakePlayer first = player.current();
         first.state(Player.STATE_READY); first.state(Player.STATE_BUFFERING); player.onIsPlayingChanged(false);
-        player.tick(5500);
+        player.tick(14999);
+        assertEquals(1, player.players.size());
+        player.tick(1);
         assertEquals(2, player.players.size()); assertEquals(1, first.released); assertTrue(line(player).endsWith("lineB"));
     }
-    @Test public void readyEndsBufferWindowsAndFrequentBuffersSwitchOnce() throws Exception {
+    @Test public void readyEndsBufferWindowsWithoutAccumulatingThem() throws Exception {
         TestPlayerActivity player = player(); player.current().state(Player.STATE_READY);
         for (int i = 0; i < 3; i++) {
-            player.current().state(Player.STATE_BUFFERING); player.time += 1000; player.current().state(Player.STATE_READY);
+            player.current().state(Player.STATE_BUFFERING);
+            player.tick(7000);
+            player.current().state(Player.STATE_READY);
         }
-        assertEquals(2, player.players.size()); assertTrue(line(player).endsWith("lineB"));
+        assertEquals(1, player.players.size());
     }
     @Test public void pausedSeekingAndDisabledAutomaticSwitchDoNotSwitch() throws Exception {
         TestPlayerActivity player = player(); player.current().state(Player.STATE_READY);
@@ -449,10 +489,16 @@ public class PlayerFlowTest {
         player.findViewById(R.id.player_seek).requestFocus();
         key(player, KeyEvent.KEYCODE_DPAD_RIGHT); player.tick(2000); assertEquals(1, player.players.size());
         player.current().state(Player.STATE_READY); app.settings().setAutoLineSwitch(false);
-        player.current().state(Player.STATE_BUFFERING); player.tick(6000); assertEquals(1, player.players.size());
+        player.current().state(Player.STATE_BUFFERING); player.tick(15000); assertEquals(1, player.players.size());
     }
     @Test public void exhaustedLinesDoNotLoopAndStoppingReleasesPlayer() throws Exception {
-        TestPlayerActivity player = player(); player.tick(6000); player.tick(6000); player.tick(6000);
+        TestPlayerActivity player = player();
+        player.tick(9999);
+        assertEquals(1, player.players.size());
+        player.tick(1);
+        assertEquals(2, player.players.size());
+        player.tick(10000);
+        player.tick(10000);
         assertEquals(2, player.players.size()); assertEquals(View.VISIBLE, player.findViewById(R.id.player_error).getVisibility());
         screens.get(0).pause().stop(); assertEquals(1, player.current().released);
         player.tick(10000); assertEquals(2, player.players.size());

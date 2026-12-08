@@ -28,7 +28,7 @@ public class VodMediaSourcesTest {
             public Uri getUri() { return Uri.parse("https://example.com/stream"); }
             public Map<String, List<String>> getResponseHeaders() { return Collections.singletonMap("Content-Type", Collections.singletonList("application/vnd.apple.mpegurl; charset=utf-8")); }
             public void close() { }
-        });
+        }, false);
         sources.createDataSource().open(new DataSpec(Uri.parse("https://example.com/stream")));
         PlaybackException error = new PlaybackException("source", null, PlaybackException.ERROR_CODE_IO_UNSPECIFIED);
         assertTrue(sources.shouldFallback(error, false)); assertFalse(sources.shouldFallback(error, true)); assertEquals(1, opens.get());
