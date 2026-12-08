@@ -789,3 +789,9 @@
 - `app/build.gradle` 将版本递增至 v0.0.10（versionCode 11），保持包名和最低 API 16。`README.md`、`CHANGELOG.md` 和当前基线同步说明 Android 4.x TLS 修复、点播换线、倍速和实验去广告。
 - 全量 Debug 初测 503 项，491 项通过，5 项 Windows 存储测试失败，6 项首页备用源测试报告重复请求，另有 1 项启动更新测试受到首次测速弹窗时序影响。`StartupUpdateFlowTest.java` 将 OTA 用例设置为已完成首次测速，OTA、播放器、兼容性等 199 项专项复测全部通过。发布脚本 17 项通过，Release Lint 为 0 错误、62 警告。
 - 正式 Release 沿用已公开旧版的兼容签名，已比对证书及 v1 签名。Android 4.1.2 模拟器从公开 v0.0.9 覆盖安装并冷启动成功。安装包大小为 3,093,180 字节，SHA-256 为 `c983a789bc361d67823905ffaa665a6b26095c772d0af909491ab101e8a34a15`。实际播放和投影设备验收可继续参考 [播放器设置](docs/33-播放器设置.md)。
+
+### 2026-12-08 09:05 v0.0.10 公开发行及 OTA 核验
+
+- [GitHub](https://github.com/ZxxXinI/tvbox-android4/releases/tag/v0.0.10) 标签源码为 `15db4d8`，[Gitee](https://gitee.com/zhen-xin/tvbox-android4/releases/tag/v0.0.10) 标签源码为 `fb64945`。两个标签文件树一致，两站发行版附件一致。
+- 两站 `main/update.json` 同步为 v0.0.10（versionCode 11）。已匿名下载 GitHub 公共接口的 APK 和清单、加速地址的 APK、Gitee 发行版五个附件及 Gitee 主分支清单，并比对 SHA-256。清单保留 `gh-proxy.org` 主 APK 地址及 Gitee APK 备用地址。
+- Android 4.1.2 和 4.2.2 模拟器均已通过从公开 v0.0.9 覆盖安装和冷启动。Android 4.2.2 模拟器的在线检查本轮未进入下载提示，完整的设备 OTA 安装仍待验收。
