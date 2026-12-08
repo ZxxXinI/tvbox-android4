@@ -1,15 +1,15 @@
 ﻿{
-  "versionCode": 10,
-  "versionName": "0.0.9",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.9/app-release.apk",
-  "apkSha256": "216459496ee67537c0789f9421c3d9c365abac4ce9b65d4a5a9b18ae6bcd865e",
-  "apkSize": 3086050,
+  "versionCode": 11,
+  "versionName": "0.0.10",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.10/app-release.apk",
+  "apkSha256": "c983a789bc361d67823905ffaa665a6b26095c772d0af909491ab101e8a34a15",
+  "apkSize": 3093180,
   "force": false,
   "changelog": [
-    "修复 Android 4.1 至 4.3 的启动闪退。Android 4.1.2、4.2.2 和 4.3.1 模拟器已通过启动和自定义源读写验证。",
-    "恢复电视和平台直播。电视支持全屏播放和左侧双栏选台，轻触画面可开合频道栏，遥控器可按分类浏览和确认换台。",
-    "平台直播提供同页的平台、分类和房间浏览。播放返回后恢复选中的房间。",
-    "首页统一使用默认主题，关于页更新独立项目地址。沿用原签名，支持覆盖更新。"
+    "改善 Android 4.1 至 4.4 与部分 HTTPS 视频源的 TLS 兼容性，降低测速及首页请求失败的概率。",
+    "点播自动换线分别计算首次加载和播中缓冲，默认 10 秒和 15 秒，可在「设置 → 播放管家」调整。",
+    "新增 2.50x 和 3.00x 倍速，同集换线会保留进度和已选倍速。",
+    "新增默认关闭的「点播去广告（实验）」，支持跳过部分有明确插播标记的 HLS 片段。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.9/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.10/app-release.apk"
 }
