@@ -187,6 +187,30 @@ public class PlayerFlowTest {
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
+    public void hiddenControllerShowsPlaybackOverlaysAndNumericKeysWorkWithoutLabels() throws Exception {
+        app.settings().setShowShortcutHints(false);
+        TestPlayerActivity screen = player();
+        FakePlayer playback = screen.current();
+        playback.state(Player.STATE_READY);
+        playback.position = playback.duration / 4;
+        PlayerControllerView controls = ReflectionHelpers.getField(screen, "controller");
+        android.widget.TextView clock = screen.findViewById(R.id.player_clock);
+        android.widget.ProgressBar line = screen.findViewById(R.id.player_full_width_progress);
+        controls.hide();
+        assertEquals(View.VISIBLE, clock.getVisibility());
+        assertFalse(clock.getText().toString().isEmpty());
+        assertEquals(View.VISIBLE, line.getVisibility());
+        assertEquals(250, line.getProgress());
+        controls.show();
+        assertEquals(View.GONE, clock.getVisibility());
+        assertEquals(View.GONE, line.getVisibility());
+        android.widget.TextView next = screen.findViewById(R.id.player_next);
+        assertEquals(screen.getString(R.string.next_episode), next.getText().toString());
+        press(screen, KeyEvent.KEYCODE_3);
+        assertEquals(1, (int) ReflectionHelpers.getField(screen, "episodeIndex"));
+    }
+
+    @Test @Config(sdk = {16, 19, 23, 28})
     public void directionsReachEveryButtonWithoutSeekingOrPausing() throws Exception {
         TestPlayerActivity player = player(); FakePlayer first = player.current();
         first.state(Player.STATE_READY); first.position = 20000;

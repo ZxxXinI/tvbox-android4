@@ -17,7 +17,6 @@ import android.widget.Toast;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
-import com.google.android.exoplayer2.DefaultRenderersFactory;
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.PlaybackParameters;
@@ -117,6 +116,13 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private PlayerView playerView;
     private ExoPlayer player;
     private PlayerControllerView controller;
+    private TextView playbackClock;
+    private android.widget.ProgressBar playbackProgress;
+    private boolean showPlaybackClock;
+    private boolean showPlaybackProgress;
+    private long lastClockMinute = Long.MIN_VALUE;
+    private final java.text.SimpleDateFormat clockFormat =
+            new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA);
     private PlayerOptionsDialog optionsDialog;
     private boolean introPending;
     private ProgressBar buffering;
@@ -211,6 +217,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 : savedInstanceState.getBoolean(STATE_INTRO_PENDING);
 
         playerView = findViewById(R.id.player_view);
+        playbackClock = findViewById(R.id.player_clock);
+        playbackProgress = findViewById(R.id.player_full_width_progress);
+        showPlaybackClock = TvBoxApp.get().settings().showPlaybackClock();
+        showPlaybackProgress = TvBoxApp.get().settings().showPlaybackProgress();
+        clockFormat.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
         applyPictureMode(TvBoxApp.get().settings().pictureMode());
         buffering = findViewById(R.id.player_buffering);
         hint = findViewById(R.id.player_hint);
@@ -256,7 +267,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     player.seekTo(player.getDuration() * progressPercent / 1000);
                 }
             }
-        });
+        }, TvBoxApp.get().settings().showShortcutHints());
+        controller.setOnVisibilityChanged(this::renderPlaybackOverlays);
 
         new PlayerGestureHelper(this, new PlayerGestureHelper.Callback() {
             @Override
@@ -648,7 +660,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     }
 
     protected ExoPlayer createPlayer() {
-        return new SimpleExoPlayer.Builder(this, new DefaultRenderersFactory(this))
+        return new SimpleExoPlayer.Builder(this, VideoDecoderPreference.fromStorage(
+                TvBoxApp.get().settings().videoDecoderPreference()).renderers(this))
                 .setTrackSelector(new DefaultTrackSelector(this)).build();
     }
 
@@ -1245,6 +1258,32 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 }
             }
             controller.updateTime(position, duration);
+            renderPlaybackOverlays(position, duration);
+        }
+    }
+
+    private void renderPlaybackOverlays() {
+        renderPlaybackOverlays(player == null ? 0 : player.getCurrentPosition(),
+                player == null ? 0 : player.getDuration());
+    }
+
+    private void renderPlaybackOverlays(long position, long duration) {
+        if (!showPlaybackClock && !showPlaybackProgress) return;
+        boolean visible = !stopped && player != null && !controller.isShown()
+                && errorOverlay.getVisibility() != View.VISIBLE;
+        playbackClock.setVisibility(visible && showPlaybackClock ? View.VISIBLE : View.GONE);
+        if (visible && showPlaybackClock) {
+            long now = System.currentTimeMillis();
+            if (lastClockMinute != now / 60_000L) {
+                lastClockMinute = now / 60_000L;
+                playbackClock.setText(clockFormat.format(new java.util.Date(now)));
+            }
+        }
+        boolean progressVisible = visible && showPlaybackProgress && duration > 0
+                && player.isCurrentMediaItemSeekable() && !player.isCurrentMediaItemLive();
+        playbackProgress.setVisibility(progressVisible ? View.VISIBLE : View.GONE);
+        if (progressVisible) {
+            playbackProgress.setProgress((int) (1000d * Math.max(0, Math.min(position, duration)) / duration));
         }
     }
 
@@ -1326,6 +1365,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         buffering.setVisibility(View.GONE);
         errorText.setText(text);
         errorOverlay.setVisibility(View.VISIBLE);
+        renderPlaybackOverlays();
         findViewById(R.id.player_error_retry).requestFocus();
     }
 

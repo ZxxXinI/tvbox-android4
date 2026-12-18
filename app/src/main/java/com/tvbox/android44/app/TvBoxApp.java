@@ -22,6 +22,7 @@ import com.tvbox.android44.data.repository.RecommendRepository;
 import com.tvbox.android44.data.repository.UpdateRepository;
 import com.tvbox.android44.data.repository.VideoSourceCatalogRepository;
 import com.tvbox.android44.domain.update.StartupUpdatePolicy;
+import com.tvbox.android44.feature.settings.UpdateDownload;
 
 import android.os.StrictMode;
 
@@ -45,6 +46,7 @@ public class TvBoxApp extends Application {
     private PlatformLiveRepository platformLive;
     private RecommendRepository recommend;
     private UpdateRepository updates;
+    private UpdateDownload updateDownload;
     private VideoSourceCatalogRepository sourceCatalog;
     private final StartupUpdatePolicy startupUpdates = new StartupUpdatePolicy();
 
@@ -89,6 +91,7 @@ public class TvBoxApp extends Application {
         platformLive = new PlatformLiveRepository(executors.network(), settings);
         recommend = new RecommendRepository(executors.network(), settings);
         updates = new UpdateRepository(executors.network(), this);
+        updateDownload = new UpdateDownload(this, updates);
     }
 
     public static TvBoxApp get() {
@@ -144,6 +147,8 @@ public class TvBoxApp extends Application {
     public UpdateRepository updates() {
         return updates;
     }
+
+    public UpdateDownload updateDownload() { return updateDownload; }
 
     public StartupUpdatePolicy startupUpdates() { return startupUpdates; }
 

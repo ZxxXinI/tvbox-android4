@@ -249,6 +249,27 @@ public class NavigationStateTest {
         assertEquals("primary", TvBoxApp.get().settings().currentApi().id);
     }
 
+    @Test public void disablingDoubanWhileItIsSelectedReturnsToAllAndHidesTheTab() throws Exception {
+        ((LocalApplication) TvBoxApp.get()).configureHotFeed(new DoubanClient() {
+            @Override public DoubanHotResponseDto recentHot(String category, int start, int limit, CancelScope scope) {
+                return new com.google.gson.Gson().fromJson(
+                        "{\"items\":[{\"id\":\"x\",\"title\":\"Hot fixture\"}]}", DoubanHotResponseDto.class);
+            }
+        });
+        clickHomeTab("douban-hot");
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(activity.findViewById(R.id.settings_douban_hot).performClick());
+        activity.selectTab(MainActivity.Tab.HOME, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        RecyclerView tabs = activity.findViewById(R.id.home_tabs);
+        ChipAdapter chips = (ChipAdapter) tabs.getAdapter();
+        assertEquals(-1, chips.indexOf("douban-hot"));
+        assertTrue(chips.chips().get(chips.indexOf("all")).selected);
+        assertEquals(View.GONE, activity.findViewById(R.id.home_filters).getVisibility());
+    }
+
     @Test public void homeExhaustsBackupsOnceAndRetryPrefersTheDefaultAgain() throws Exception {
         AtomicBoolean primaryRecovered = new AtomicBoolean();
         List<String> pages = Collections.synchronizedList(new ArrayList<String>());
@@ -664,15 +685,20 @@ public class NavigationStateTest {
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_shortcut_hints);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_wait);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_ad_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_decoder_mode);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_playback_clock);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_playback_progress);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_douban_hot);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_provider);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_key);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_ai_qr);
@@ -694,7 +720,7 @@ public class NavigationStateTest {
         android.widget.LinearLayout columns = activity.findViewById(R.id.settings_columns);
         assertEquals(android.widget.LinearLayout.HORIZONTAL, columns.getOrientation());
         columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(540, View.MeasureSpec.AT_MOST));
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         columns.layout(0, 0, 900, columns.getMeasuredHeight());
         assertTrue(activity.findViewById(R.id.settings_font).requestFocus());
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);

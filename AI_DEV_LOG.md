@@ -795,3 +795,20 @@
 - [GitHub](https://github.com/ZxxXinI/tvbox-android4/releases/tag/v0.0.10) 标签源码为 `15db4d8`，[Gitee](https://gitee.com/zhen-xin/tvbox-android4/releases/tag/v0.0.10) 标签源码为 `fb64945`。两个标签文件树一致，两站发行版附件一致。
 - 两站 `main/update.json` 同步为 v0.0.10（versionCode 11）。已匿名下载 GitHub 公共接口的 APK 和清单、加速地址的 APK、Gitee 发行版五个附件及 Gitee 主分支清单，并比对 SHA-256。清单保留 `gh-proxy.org` 主 APK 地址及 Gitee APK 备用地址。
 - Android 4.1.2 和 4.2.2 模拟器均已通过从公开 v0.0.9 覆盖安装和冷启动。Android 4.2.2 模拟器的在线检查本轮未进入下载提示，完整的设备 OTA 安装仍待验收。
+
+### 2026-12-12 08:45 电视直播记忆各频道的稳定线路
+
+- QQ 群反馈某频道前三条线路不可用，手动切到第四条后能正常看，但再次切回频道仍从第一条开始。原因是 `LiveTvActivity.java` 每次选台都将线路索引重置为 0。
+- `LiveLinePreferences.java` 按订阅地址、分组、频道名保存稳定线路的实际 URL 哈希。`LiveTvActivity.java` 在前台看到播放进度持续前进至少 10 秒后写入。重新选台、退出后再进入及刷新订阅时按地址恢复，地址被移除时从第一条开始。持续缓冲达到原有阈值时也能触发自动换线。
+- `LivePagesTest.java` 在 API 16 和 28 验证手动与自动换线记忆、短播和后台期间不累计、同名频道与不同订阅隔离、退出后恢复、地址重排和删除。共 34 项专项测试通过，Debug APK 构建成功，Release Lint 0 错误、62 警告。真实 IPTV 播放与实体电视尚待验证。
+- 详见 [电视直播与平台直播规则](docs/08-直播与平台直播规则.md)。
+
+### 2026-12-18 20:20 Android 4.1+ 功能扩展实施
+
+- 新增 `HomeFilters.java`，扩展 MacCMS 的 `area`、`year`、`class` 查询和缓存键。首页按实际接口地址显示筛选项，豆瓣热播可在设置中关闭。
+- 新增平台直播房间搜索和收藏。房间搜索支持后续分页，收藏按 `siteId|roomId` 持久化，返回房间列表后恢复焦点。
+- 播放器增加视频解码偏好、时钟、收起控制栏后的底部进度线和快捷键提示开关。MP2 软解因 Android 4.1 工具链和实体音频验收条件未满足暂缓。
+- 新增 `UpdateDownload.java` 与 `UpdateDownloadService.java`。更新下载进入应用级状态，前台服务承载 Home 后继续下载，完成后设置页提供安装和保存。
+- API 16 至 API 23 的系统安装器只接受文件路径，本轮将 OTA 安装入口调整为 `file://`，API 24+ 保留 FileProvider `content://`。
+- 验证：Debug 构建通过，Release Lint 0 错误、61 警告。API 16 模拟器验证冷启动、平台直播遥控器收藏、后台 OTA、保存安装包与进入系统覆盖安装确认页。全量测试仍保留既有 Windows 存储失败及首页重复请求失败记录，真实设备视频、直播和音频待验收。
+- 详细记录见 [本轮功能实施与兼容性验证](docs/37-本轮功能实施与兼容性验证.md)。

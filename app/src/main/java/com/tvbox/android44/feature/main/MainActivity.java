@@ -34,6 +34,7 @@ import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 import com.tvbox.android44.feature.recommend.RecommendFragment;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.settings.SettingsFragment;
+import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.feature.settings.HomeSourcePicker;
 
 import java.util.HashMap;
@@ -80,12 +81,7 @@ public class MainActivity extends BaseActivity {
         bindNav(R.id.nav_live_tv, Tab.LIVE_TV);
         bindNav(R.id.nav_platform_live, Tab.PLATFORM_LIVE);
         bindNav(R.id.nav_settings, Tab.SETTINGS);
-        decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
-        decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
-        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
-        decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
-        decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
-        decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
+        refreshShortcutHints();
         TextView logo = findViewById(R.id.nav_logo);
         logo.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 24), null, null, null);
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
@@ -110,9 +106,21 @@ public class MainActivity extends BaseActivity {
             } catch (IllegalArgumentException ignored) {
             }
         }
-        selectTab(restore, false);
+        if (UpdateDownloadService.OPEN_UPDATE.equals(getIntent().getAction())) {
+            restore = Tab.SETTINGS;
+            selectTab(restore, false, R.id.settings_update_action);
+        } else {
+            selectTab(restore, false);
+        }
         searchFromRecommend = restore == Tab.SEARCH && savedInstanceState != null
                 && savedInstanceState.getBoolean(STATE_SEARCH_FROM_RECOMMEND);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (UpdateDownloadService.OPEN_UPDATE.equals(intent.getAction())) {
+            selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
+        }
     }
 
     @Override protected void onStart() {
@@ -163,6 +171,7 @@ public class MainActivity extends BaseActivity {
                 || isFinishing() || isActivityDestroyed()) return;
         AppUpdate update = deferredStartupUpdate;
         deferredStartupUpdate = null;
+        if (TvBoxApp.get().updateDownload().isActive() || TvBoxApp.get().updateDownload().apk() != null) return;
         startupPrompt = TvDialogs.confirm(this, getString(R.string.update_available_title),
                 getString(R.string.startup_update_message, update.versionName), () -> {
                     selectTab(Tab.SETTINGS, false);
@@ -322,8 +331,21 @@ public class MainActivity extends BaseActivity {
 
     private void decorateNav(int id, int label, int icon, String shortcut) {
         TextView button = findViewById(id);
-        TvUi.shortcut(button, getText(label), shortcut);
+        if (TvBoxApp.get().settings().showShortcutHints()) {
+            TvUi.shortcut(button, getText(label), shortcut);
+        } else {
+            button.setText(label);
+        }
         TvUi.leadingIcon(button, icon);
+    }
+
+    public void refreshShortcutHints() {
+        decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
+        decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
+        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
+        decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
+        decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
+        decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
     }
 
     public void setHomeNavigationCollapsed(boolean collapsed) {

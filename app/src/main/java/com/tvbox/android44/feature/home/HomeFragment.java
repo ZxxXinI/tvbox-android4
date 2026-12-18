@@ -1,5 +1,6 @@
 package com.tvbox.android44.feature.home;
 
+import android.app.AlertDialog;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
@@ -34,6 +35,7 @@ import com.tvbox.android44.data.repository.MovieRepository;
 import com.tvbox.android44.domain.model.ApiLine;
 import com.tvbox.android44.domain.model.Category;
 import com.tvbox.android44.domain.model.DoubanHotItem;
+import com.tvbox.android44.domain.model.HomeFilters;
 import com.tvbox.android44.domain.model.Movie;
 import com.tvbox.android44.domain.model.PagedMovies;
 import com.tvbox.android44.domain.model.WatchHistoryItem;
@@ -47,6 +49,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * 首页展示当前视频源内容，并提供独立的豆瓣热播页签。
@@ -62,6 +65,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private StateLayout state;
     private RecyclerView tabsView;
     private RecyclerView subTabsView;
+    private TextView filterButton;
     private TextView statusView;
     private TextView sourceStats;
     private TextView sectionTitle;
@@ -80,6 +84,11 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private List<Category> categories = new ArrayList<Category>();
     private String selectedTab = ALL_ID;
     private String selectedSub = ALL_ID;
+    private HomeFilters filters = HomeFilters.NONE;
+    private final TreeSet<String> years = new TreeSet<>(java.util.Collections.reverseOrder());
+    private final TreeSet<String> areas = new TreeSet<>();
+    private final TreeSet<String> genres = new TreeSet<>();
+    private boolean showDoubanHot;
     private int page = 1;
     private int pageCount = 1;
     private boolean loadingMore;
@@ -116,6 +125,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                     || activeApi.requestKey().equals(savedInstanceState.getString("source_key")));
         String savedTab = savedInstanceState.getString("tab", ALL_ID);
         if (!sameApi && !HOT_ID.equals(savedTab)) return;
+        if (HOT_ID.equals(savedTab) && !showDoubanHot) return;
         selectedTab = savedTab;
         selectedSub = savedInstanceState.getString("sub", ALL_ID);
         restorePage = Math.max(1, Math.min(20, savedInstanceState.getInt("page", 1)));
@@ -126,6 +136,22 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                     new com.google.gson.Gson().fromJson(json, Category[].class))); }
             catch (Exception ignored) { categories.clear(); }
         }
+        int available = filterSupport();
+        if ((available & HomeFilters.YEAR) != 0) restoreFacets(savedInstanceState, "years", years);
+        if ((available & HomeFilters.AREA) != 0) restoreFacets(savedInstanceState, "areas", areas);
+        if ((available & HomeFilters.GENRE) != 0) restoreFacets(savedInstanceState, "genres", genres);
+        filters = createFilters(savedFacet(savedInstanceState, "year", years),
+                savedFacet(savedInstanceState, "area", areas), savedFacet(savedInstanceState, "genre", genres));
+    }
+
+    private static void restoreFacets(Bundle state, String key, Set<String> options) {
+        List<String> restored = state.getStringArrayList(key);
+        if (restored != null) options.addAll(restored);
+    }
+
+    private static String savedFacet(Bundle state, String key, Set<String> options) {
+        String value = state.getString(key);
+        return value != null && options.contains(value) ? value : null;
     }
 
     private void bindHomeViews(View root) {
@@ -140,6 +166,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         if (recentLabel != null) recentLabel.setText(getString(R.string.tv_resume_limit, CONTINUE_WATCHING_LIMIT));
         tabsView = root.findViewById(R.id.home_tabs);
         subTabsView = root.findViewById(R.id.home_sub_tabs);
+        filterButton = root.findViewById(R.id.home_filters);
+        filterButton.setOnClickListener(view -> showFilterMenu());
         statusView = root.findViewById(R.id.home_status);
         statusView.setOnClickListener(view -> {
             if (!pageRetry || loadingMore) return;
@@ -264,6 +292,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             if (getView() != view) return;
             preferredApi = TvBoxApp.get().settings().currentApi();
             activeApi = preferredApi;
+            showDoubanHot = TvBoxApp.get().settings().showDoubanHot();
             restoreHomeState(savedInstanceState);
             sourceReady = true;
             buildTabs();
@@ -365,7 +394,9 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private void buildTabs() {
         List<ChipAdapter.Chip> chips = new ArrayList<ChipAdapter.Chip>();
         chips.add(new ChipAdapter.Chip(ALL_ID, "全部", ALL_ID.equals(selectedTab)));
-        chips.add(new ChipAdapter.Chip(HOT_ID, getString(R.string.home_douban_hot), isHotTab()));
+        if (showDoubanHot) {
+            chips.add(new ChipAdapter.Chip(HOT_ID, getString(R.string.home_douban_hot), isHotTab()));
+        }
         for (Category c : parentCategories()) {
             // 内容过滤一致作用于分类名（解说/资讯/演员等分类不出现）
             if (ContentFilter.isBlocked(null, c.name, null)) {
@@ -375,6 +406,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         }
         tabsAdapter.setChips(chips);
         rebuildSubTabs();
+        renderFilters();
     }
 
     private List<Category> parentCategories() {
@@ -385,6 +417,126 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             }
         }
         return parents;
+    }
+
+    private int filterSupport() {
+        if (activeApi == null) return 0;
+        for (Category category : categories) {
+            if (!selectedTab.equals(category.id)) continue;
+            int support = HomeFilters.supportedBy(activeApi);
+            String name = category.name;
+            if ("电影".equals(name) || "电影片".equals(name) || "影片".equals(name)) {
+                return support & (HomeFilters.YEAR | HomeFilters.AREA);
+            }
+            if ("连续剧".equals(name) || "电视剧".equals(name) || "剧集".equals(name)
+                    || "电视剧集".equals(name)) {
+                return support & (HomeFilters.YEAR | HomeFilters.GENRE);
+            }
+        }
+        return 0;
+    }
+
+    private void observeFacets(List<Movie> movies) {
+        if (filters != HomeFilters.NONE) return;
+        int support = filterSupport();
+        if (support == 0) return;
+        for (Movie movie : movies) {
+            if ((support & HomeFilters.YEAR) != 0 && movie.year != null) {
+                String year = movie.year.trim();
+                if (year.length() >= 4 && year.substring(0, 4).matches("(19|20)\\d{2}|2100")) {
+                    years.add(year.substring(0, 4));
+                }
+            }
+            if ((support & HomeFilters.AREA) != 0) addFacetValues(areas, movie.area, true);
+            if ((support & HomeFilters.GENRE) != 0) addFacetValues(genres, movie.genre, false);
+        }
+        renderFilters();
+    }
+
+    private static void addFacetValues(Set<String> options, String value, boolean region) {
+        if (value == null || options.size() >= 100) return;
+        for (String part : value.split("[/,、，;；|｜]|\\s{2,}")) {
+            String option = part.trim();
+            if (option.length() < 2 || option.length() > 24
+                    || "未知".equals(option) || "暂无".equals(option) || "其他".equals(option)
+                    || "其它".equals(option) || "其他地区".equals(option) || "未知地区".equals(option)) continue;
+            if (region && ("中国大陆".equals(option) || "中国香港".equals(option)
+                    || "中国台湾".equals(option) || "中国澳门".equals(option))) option = option.substring(2);
+            options.add(option);
+            if (options.size() >= 100) break;
+        }
+    }
+
+    private void renderFilters() {
+        boolean visible = filterSupport() != 0 && !(years.isEmpty() && areas.isEmpty() && genres.isEmpty());
+        filterButton.setVisibility(visible ? View.VISIBLE : View.GONE);
+        int count = (filters.year == null ? 0 : 1) + (filters.area == null ? 0 : 1)
+                + (filters.genre == null ? 0 : 1);
+        filterButton.setText(count == 0 ? getString(R.string.home_filters)
+                : getString(R.string.home_filters_active, count));
+    }
+
+    private void showFilterMenu() {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        addFilterOption(labels, actions, R.string.home_filter_genre, genres, filters.genre,
+                value -> applyFilters(createFilters(filters.year, filters.area, value)));
+        addFilterOption(labels, actions, R.string.home_filter_area, areas, filters.area,
+                value -> applyFilters(createFilters(filters.year, value, filters.genre)));
+        addFilterOption(labels, actions, R.string.home_filter_year, years, filters.year,
+                value -> applyFilters(createFilters(value, filters.area, filters.genre)));
+        if (filters != HomeFilters.NONE) {
+            labels.add(getString(R.string.home_filters_clear));
+            actions.add(() -> applyFilters(HomeFilters.NONE));
+        }
+        if (labels.isEmpty()) return;
+        new AlertDialog.Builder(requireContext(), R.style.TvDialog)
+                .setTitle(R.string.home_filters)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> actions.get(which).run())
+                .show();
+    }
+
+    private interface FilterSelection { void select(String value); }
+
+    private void addFilterOption(List<String> labels, List<Runnable> actions, int title,
+                                 Set<String> values, String selected, FilterSelection selection) {
+        if (values.isEmpty()) return;
+        labels.add(getString(R.string.home_filter_value, getString(title),
+                selected == null ? getString(R.string.home_filters_all) : selected));
+        actions.add(() -> {
+            List<String> options = new ArrayList<>();
+            options.add(getString(R.string.home_filters_all));
+            options.addAll(values);
+            new AlertDialog.Builder(requireContext(), R.style.TvDialog)
+                    .setTitle(title)
+                    .setSingleChoiceItems(options.toArray(new String[0]),
+                            selected == null ? 0 : options.indexOf(selected), (dialog, which) -> {
+                                dialog.dismiss();
+                                selection.select(which == 0 ? null : options.get(which));
+                            })
+                    .show();
+        });
+    }
+
+    private static HomeFilters createFilters(String year, String area, String genre) {
+        return year == null && area == null && genre == null
+                ? HomeFilters.NONE : new HomeFilters(year, area, genre);
+    }
+
+    private void applyFilters(HomeFilters selection) {
+        if (selection.requestKey().equals(filters.requestKey())) return;
+        filters = selection;
+        restorePage = 1;
+        pendingFocus = null;
+        renderFilters();
+        reload(false);
+    }
+
+    private void clearFilters() {
+        filters = HomeFilters.NONE;
+        years.clear();
+        areas.clear();
+        genres.clear();
     }
 
     private void rebuildSubTabs() {
@@ -506,7 +658,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     private void loadCategory(int rid, List<String> typeIds, int pageToLoad, boolean allowBackup) {
-        movieRequest = TvBoxApp.get().movies().fetchByCategories(activeApi, typeIds, pageToLoad, result -> {
+        movieRequest = TvBoxApp.get().movies().fetchByCategories(activeApi, typeIds, pageToLoad, filters, result -> {
             if (!isCurrentRequest(rid) || result.isCancelled()) return;
             PagedMovies data = result.data();
             if (data != null && (!allowBackup || !data.movies.isEmpty())) {
@@ -576,6 +728,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         pageCount = data.pageCount;
         sourceTotal = data.total;
         pageRetry = false;
+        observeFacets(data.movies);
         showMovies(data.movies);
         finishPage();
     }
@@ -601,6 +754,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         categories.clear();
         if (!isHotTab()) selectedTab = ALL_ID;
         selectedSub = ALL_ID;
+        clearFilters();
         if (!isHotTab() && !isContinueBookmark()) pendingFocus = null;
         restorePage = 1;
         categoryLoadFailed = false;
@@ -633,6 +787,18 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private void refreshHomeSource() {
         if (!sourceReady) return;
+        boolean hotEnabled = TvBoxApp.get().settings().showDoubanHot();
+        boolean leaveHot = !hotEnabled && isHotTab();
+        if (showDoubanHot != hotEnabled) {
+            showDoubanHot = hotEnabled;
+            if (leaveHot) {
+                selectedTab = ALL_ID;
+                selectedSub = ALL_ID;
+                restorePage = 1;
+                if (!isContinueBookmark()) pendingFocus = null;
+            }
+            buildTabs();
+        }
         if (reloadOnShow) {
             reloadOnShow = false;
             homeNotice = null;
@@ -640,7 +806,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             preferredApi = TvBoxApp.get().settings().currentApi();
             resetSource(preferredApi);
             reload(true);
-        } else if (adoptLatestSource()) {
+        } else if (adoptLatestSource() || leaveHot) {
             reload(true);
         }
     }
@@ -740,8 +906,10 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         homeNotice = null;
         selectedTab = chip.id;
         selectedSub = ALL_ID;
+        clearFilters();
         tabsAdapter.setSelected(chip.id);
         rebuildSubTabs();
+        renderFilters();
         reload(ALL_ID.equals(selectedTab));
     }
 
@@ -753,7 +921,9 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         pendingFocus = null;
         homeNotice = null;
         selectedSub = chip.id;
+        clearFilters();
         subTabsAdapter.setSelected(chip.id);
+        renderFilters();
         reload(false);
     }
 
@@ -818,6 +988,12 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         out.putString("api", activeApi == null ? null : activeApi.id);
         if (activeApi != null) out.putString("source_key", activeApi.requestKey());
         out.putString("tab", selectedTab); out.putString("sub", selectedSub);
+        out.putString("year", filters.year);
+        out.putString("area", filters.area);
+        out.putString("genre", filters.genre);
+        out.putStringArrayList("years", new ArrayList<>(years));
+        out.putStringArrayList("areas", new ArrayList<>(areas));
+        out.putStringArrayList("genres", new ArrayList<>(genres));
         out.putInt("page", page);
         out.putString("categories", new com.google.gson.Gson().toJson(categories));
         Bundle focused = PageFocusState.capture(getView());
