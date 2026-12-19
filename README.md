@@ -2,7 +2,7 @@
 
 > 本软件由 AI 参考 [ZxxXinI/tvbox](https://github.com/ZxxXinI/tvbox) 编写，是独立维护的兼容版，不代表上游官方发布。
 
-本版本为 **v0.0.10 / code11**，显示名称 **TVBox4.1+**，包名 `com.tvbox.android44`。最低 Android 4.1 / API 16，targetSdk 28、compileSdk 35。使用 Java + XML Views、ExoPlayer 2 和 OkHttp 3.12。沿用原签名，支持已有正式版本覆盖升级和远程 OTA。
+本版本为 **v0.0.11 / code12**，显示名称 **TVBox4.1+**，包名 `com.tvbox.android44`。最低 Android 4.1 / API 16，targetSdk 28、compileSdk 35。使用 Java + XML Views、ExoPlayer 2 和 OkHttp 3.12。沿用原签名，支持已有正式版本覆盖升级和远程 OTA。
 
 扫码和手机端 AI 配置的改动、验证及测试步骤见 [v0.0.4 测试记录](docs/19-v0.0.4扫码与模型配置.md)。OTA 安装器与保存安装包修复见 [v0.0.6 发布记录](docs/24-v0.0.6-OTA安装修复发布.md)。
 

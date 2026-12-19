@@ -812,3 +812,9 @@
 - API 16 至 API 23 的系统安装器只接受文件路径，本轮将 OTA 安装入口调整为 `file://`，API 24+ 保留 FileProvider `content://`。
 - 验证：Debug 构建通过，Release Lint 0 错误、61 警告。API 16 模拟器验证冷启动、平台直播遥控器收藏、后台 OTA、保存安装包与进入系统覆盖安装确认页。全量测试仍保留既有 Windows 存储失败及首页重复请求失败记录，真实设备视频、直播和音频待验收。
 - 详细记录见 [本轮功能实施与兼容性验证](docs/37-本轮功能实施与兼容性验证.md)。
+
+### 2026-12-19 15:11 v0.0.11 发布构建
+
+- `app/build.gradle` 将版本递增到 v0.0.11（versionCode 12），保留最低 API 16 和原签名。README、CHANGELOG 与当前基线同步记录新增功能。
+- Release 构建和 Release Lint 通过（0 错误、62 警告）；Android 4.1.2 模拟器从正式 v0.0.10 覆盖安装新版，冷启动进入 MainActivity。原有全量测试结论仍见本轮实施报告。
+- 发布 APK 为 3,118,685 字节，SHA-256 为 `8fcb4cbe3eedacd1b905e77ab4b53bd85302ce9e3257c35f44b161bfc903309f`，v1 签名有效且与 v0.0.10 证书一致。MP2 音频软解仍暂缓。
