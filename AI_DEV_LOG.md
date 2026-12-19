@@ -818,3 +818,9 @@
 - `app/build.gradle` 将版本递增到 v0.0.11（versionCode 12），保留最低 API 16 和原签名。README、CHANGELOG 与当前基线同步记录新增功能。
 - Release 构建和 Release Lint 通过（0 错误、62 警告）；Android 4.1.2 模拟器从正式 v0.0.10 覆盖安装新版，冷启动进入 MainActivity。原有全量测试结论仍见本轮实施报告。
 - 发布 APK 为 3,118,685 字节，SHA-256 为 `8fcb4cbe3eedacd1b905e77ab4b53bd85302ce9e3257c35f44b161bfc903309f`，v1 签名有效且与 v0.0.10 证书一致。MP2 音频软解仍暂缓。
+
+### 2026-12-19 15:23 v0.0.11 发行及 OTA 核验
+
+- GitHub、Gitee 均已公开发行 v0.0.11，标签分别指向 `e7c5a79` 与 `1a57605`，两端源码文件树一致。均上传同一 APK、更新清单、APK 信息、签名记录和 SHA256SUMS。
+- GitHub Release 五项附件元数据的哈希与大小均与本地一致，公开 API 和 `gh-proxy.org` 均完整下载了 APK 并通过 SHA-256 校验。GitHub latest 清单与本地一致。Gitee 五项附件经匿名下载逐项核验，与本地文件字节一致。
+- 两站主分支 `update.json` 同步至 versionCode 12，沿用 GitHub 加速 APK 地址及 Gitee 备用地址。
