@@ -861,3 +861,10 @@
 - 原 Debug 私钥已在本机核验证书并配置固定签名路径。签名库及本地配置均被 Git 忽略。Release 构建、Lint（0 错误、70 警告）及 19 项发布材料生成器测试通过。
 - APK 大小 3,152,335 字节，SHA-256 `9ae9eeb843e3b1972ecabe7629fa4c947779ef816037825ccbf891f603677851`，v1 签名有效。README、CHANGELOG、发布记录同步文案，说明 v0.0.11 的同版本码手动安装方式。
 - 详见 [v0.0.12 发布记录](docs/41-v0.0.12发布记录.md)。
+
+### 2026-12-24 08:24 v0.0.12 双端发行及 OTA 同步
+
+- Android 4.1.2 模拟器从公开 v0.0.11 同版本码覆盖 v0.0.12 成功，冷启动正常。
+- GitHub 和 Gitee 已公开发行，均上传 `app-release.apk`、`update.json`、`apk-info.json`、`signature.txt`、`SHA256SUMS`。两端源码标签树一致。
+- GitHub 五项附件的哈希及大小与本地一致，公开 APK、最新版清单、gh-proxy.org 加速 APK 下载通过 SHA-256 校验。Gitee 五项附件全部匿名下载核验通过。
+- 主分支 `update.json` 同步为 v0.0.12/code12，并保留 GitHub 加速主地址和 Gitee 备用 APK 地址。
