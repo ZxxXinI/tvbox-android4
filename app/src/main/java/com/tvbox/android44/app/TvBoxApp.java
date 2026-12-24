@@ -11,6 +11,7 @@ import com.tvbox.android44.common.AppExecutors;
 import com.tvbox.android44.data.local.HealthStore;
 import com.tvbox.android44.data.local.HistoryStore;
 import com.tvbox.android44.data.local.SettingsRepository;
+import com.tvbox.android44.data.local.VodCache;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.data.repository.DoubanRepository;
 import com.tvbox.android44.data.repository.DetailSupplement;
@@ -47,6 +48,7 @@ public class TvBoxApp extends Application {
     private RecommendRepository recommend;
     private UpdateRepository updates;
     private UpdateDownload updateDownload;
+    private VodCache vodCache;
     private VideoSourceCatalogRepository sourceCatalog;
     private final StartupUpdatePolicy startupUpdates = new StartupUpdatePolicy();
 
@@ -149,6 +151,11 @@ public class TvBoxApp extends Application {
     }
 
     public UpdateDownload updateDownload() { return updateDownload; }
+
+    public synchronized VodCache vodCache() {
+        if (vodCache == null) vodCache = new VodCache(this);
+        return vodCache;
+    }
 
     public StartupUpdatePolicy startupUpdates() { return startupUpdates; }
 

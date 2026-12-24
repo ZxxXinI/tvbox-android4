@@ -225,10 +225,14 @@ public class MovieRepository {
     }
 
     public Request fetchDetail(ApiLine apiLine, String movieId, Callback<Movie> cb) {
+        return fetchDetail(apiLine, movieId, false, cb);
+    }
+
+    public Request fetchDetail(ApiLine apiLine, String movieId, boolean refresh, Callback<Movie> cb) {
         String key = "detail|" + apiLine.requestKey() + "|" + movieId;
         CacheEntry<Movie> cached = detailCache.get(key);
         long now = System.currentTimeMillis();
-        if (cached != null && now - cached.at <= AppConstants.DETAIL_CACHE_TTL_MS) {
+        if (!refresh && cached != null && now - cached.at <= AppConstants.DETAIL_CACHE_TTL_MS) {
             final Result<Movie> r = new Result.Success<Movie>(cached.value, apiLine.id, true);
             Request noop = new Request();
             deliverMain(noop, cb, r);

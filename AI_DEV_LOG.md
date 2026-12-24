@@ -824,3 +824,40 @@
 - GitHub、Gitee 均已公开发行 v0.0.11，标签分别指向 `e7c5a79` 与 `1a57605`，两端源码文件树一致。均上传同一 APK、更新清单、APK 信息、签名记录和 SHA256SUMS。
 - GitHub Release 五项附件元数据的哈希与大小均与本地一致，公开 API 和 `gh-proxy.org` 均完整下载了 APK 并通过 SHA-256 校验。GitHub latest 清单与本地一致。Gitee 五项附件经匿名下载逐项核验，与本地文件字节一致。
 - 两站主分支 `update.json` 同步至 versionCode 12，沿用 GitHub 加速 APK 地址及 Gitee 备用地址。
+
+### 2026-12-19 23:31 修复续播、首页收起、更新弹窗、时钟与详情页小屏问题
+
+- `PlayerActivity.java`、`PlaybackSelection.java` 和 `MovieRepository.java` 修复关闭自动换线时从继续观看进入失败、重试不能重新加载的问题。重试强制刷新详情，关闭自动换线时只恢复原线路，打开自动换线时保留原有跨源恢复。
+- `HomeFragment.java`、`PosterGridAdapter.java` 和 `FocusScaler.java` 修复首页首排卡片被屏幕底部裁切时导航栏不收起的问题。卡片真实获得焦点后同步顶部状态，并保留原有 RecyclerView 滚动与返回手势。
+- `dialog_confirm.xml`、`TvDialogs.java` 修复更新说明过长时按钮被推到屏幕外的问题，正文改为可滚动区域并补充遥控器焦点关系。
+- `activity_player.xml` 删除时钟黑色背景，保留文字阴影。
+- `activity_detail.xml`、`section_detail_header.xml` 和 `DetailActivity.java` 将详情页改为头部加选集网格的连续滚动结构，修复手机小屏看不到选集及以下内容的问题。
+- 定向回归覆盖 API 16/19/23/28 通过。Release 构建和 Lint 通过，0 个错误、64 个警告。API 16 模拟器安装 Release APK 并冷启动进入 MainActivity 通过。
+- 全量 Debug 单元测试 532 项中 523 项通过。5 项既有 Windows 存储失败，4 项首页数据源重复请求时序失败，详见 [五项问题修复分析与验证](docs/38-五项问题修复分析与验证.md)。MP2、真实投影设备和真实视频源仍待设备验收。
+- 最终 Release APK 保持 v0.0.11/versionCode 12、minSdk 16，大小 3,124,093 字节，SHA-256 为 `a79abc642f87c79fe07a7595e1f03af8b6eeac587f908b7f96263961e139912e`。API 16 模拟器覆盖安装和冷启动复核通过。
+
+### 2026-12-20 10:19 首页改为连续滚动并整理在线缓存方案
+
+- `fragment_home.xml` 和 `section_home_header.xml` 使用一个纵向 RecyclerView 承载全宽顶部项及后续影片网格，避免手机有继续观看时影片列表高度被压缩。
+- `HomeFragment.java`、`MainActivity.java` 让导航栏、分类与继续观看自然滚动，其他页面复用原导航栏。保留遥控器跨行焦点、分页和稳定卡片书签逻辑。
+- `PageFocusState.java` 使用组合适配器绝对位置恢复焦点。`item_home_continue.xml` 移除强制跳过分类的向上焦点规则。
+- 最终 19 项专项回归、Debug 构建与 Release Lint 通过（0 错误、65 警告）。最后一处焦点防护调整前全量 536 项，525 项通过，仍有 5 项 Windows 存储和 6 项首页重复请求时序失败。
+- 独立 Android 4.1.2 小屏模拟器 640×280，使用本地数据验证继续观看、上下键往返、滑动浏览最新影片和设置切换。截图黑屏，实际 UI 层级验证通过。当前环境缺少原签名配置，Debug 测试包在独立模拟器安装成功；不能覆盖公开发行包。
+- 在线缓存方案与 UI 草图记录在 [首页连续滚动与在线缓存方案](docs/39-首页连续滚动与在线缓存方案.md)，本轮只实施首页修复。
+
+### 2026-12-20 11:31 点播缓存与离线播放实施
+
+- 新增 `data/local/VodCache.java`、`feature/cache/VodCacheService.java` 和 Manifest 声明，使用 ExoPlayer 离线缓存组件实现按实际媒体地址隔离的 MP4/TS、HLS 点播任务、后台下载、暂停与续传、空间控制和应用私有缓存。
+- `feature/player/OkHttpDataSource.java` 修复 HTTP 206 长度计算及 HTTP 200 忽略 Range 时的字节跳过行为，防止续传位置错位。`VodMediaSources.java`、`PlayerActivity.java` 接入已缓存媒体优先播放、独立临时缓存和缓存管理入口，补充播放菜单解码与倍速选择。
+- `DetailActivity.java`、`EpisodeAdapter.java`、`section_detail_header.xml` 增加多选缓存入口及完成标记。`SettingsFragment.java`、`fragment_settings.xml` 增加缓存管理行及明确的遥控器焦点顺序。新增 `VodCacheActivity.java`、`activity_vod_cache.xml`、`item_vod_cache.xml` 和文案资源。
+- `VodCacheTest.java` 六项 API 16/28 专项、100 项播放器及 6 项设置导航定向回归通过。较早整组运行仍有 6 项已知首页备用源时序断言失败；新增行后的 4 项导航断言已更新并通过。Debug/Release 构建与 Release Lint 通过（0 错误、70 警告）。
+- 独立 Android 4.1.2 模拟器通过详情页添加合成 MP4/HLS 任务，资源服务器关闭后从缓存管理播放至结束；相同调试证书覆盖安装 Release 后保留任务并成功复播 HLS。真实资源和投影设备仍待验收。
+- Release 测试包为 3,152,321 字节，SHA-256 `FB0ADF4316123D9A6BBB39E390B470D353E8B0FAD6658FB6CDFF25F8A9DC240E`，仍为 v0.0.11/code12/minSdk16。本地缺少原发行签名配置，使用调试证书验证构建，未提交、推送或发布。
+- 详见 [点播缓存与离线播放](docs/40-点播缓存与离线播放.md)。
+
+### 2026-12-24 08:19 v0.0.12 发布构建
+
+- `app/build.gradle` 将版本名提升至 0.0.12，按用户确认保持 versionCode 12。`scripts/prepare_release.py` 与回归测试新增显式允许同版本码手动发布的参数，默认发布校验仍要求递增。新旧 APK 证书均为原发行 Debug 证书。
+- 原 Debug 私钥已在本机核验证书并配置固定签名路径。签名库及本地配置均被 Git 忽略。Release 构建、Lint（0 错误、70 警告）及 19 项发布材料生成器测试通过。
+- APK 大小 3,152,335 字节，SHA-256 `9ae9eeb843e3b1972ecabe7629fa4c947779ef816037825ccbf891f603677851`，v1 签名有效。README、CHANGELOG、发布记录同步文案，说明 v0.0.11 的同版本码手动安装方式。
+- 详见 [v0.0.12 发布记录](docs/41-v0.0.12发布记录.md)。

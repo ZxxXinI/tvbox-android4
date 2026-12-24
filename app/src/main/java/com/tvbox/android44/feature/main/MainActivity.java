@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.util.SparseBooleanArray;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -69,11 +70,19 @@ public class MainActivity extends BaseActivity {
     private HomeSourcePicker onboardingPicker;
     private boolean catalogCheckedForOnboarding;
     private boolean foreground;
+    private View navigation;
+    private ViewGroup navigationParent;
+    private ViewGroup.LayoutParams navigationParams;
+    private int navigationSidePadding;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        navigation = findViewById(R.id.nav_bar);
+        navigationParent = (ViewGroup) navigation.getParent();
+        navigationParams = navigation.getLayoutParams();
+        navigationSidePadding = navigation.getPaddingLeft();
 
         bindNav(R.id.nav_history, Tab.HISTORY);
         bindNav(R.id.nav_search, Tab.SEARCH);
@@ -264,7 +273,7 @@ public class MainActivity extends BaseActivity {
         lastBackAt = 0;
         if (tab != Tab.HOME) closeOnboardingPicker();
         current = tab;
-        if (tab != Tab.HOME) setHomeNavigationCollapsed(false);
+        if (tab != Tab.HOME) restoreMainNavigation();
         if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC) {
             TvBoxApp.get().sourceCatalog().checkForUpdates();
         }
@@ -330,7 +339,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void decorateNav(int id, int label, int icon, String shortcut) {
-        TextView button = findViewById(id);
+        TextView button = navigation.findViewById(id);
         if (TvBoxApp.get().settings().showShortcutHints()) {
             TvUi.shortcut(button, getText(label), shortcut);
         } else {
@@ -348,16 +357,33 @@ public class MainActivity extends BaseActivity {
         decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
     }
 
-    public void setHomeNavigationCollapsed(boolean collapsed) {
-        View navigation = findViewById(R.id.nav_bar);
-        navigation.setVisibility(current == Tab.HOME && collapsed ? View.GONE : View.VISIBLE);
+    public void attachHomeNavigation(ViewGroup host) {
+        if (current != Tab.HOME || navigation.getParent() == host) return;
+        moveNavigation(host, new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT), 0);
+    }
+
+    public void releaseHomeNavigation(ViewGroup host) {
+        if (navigation.getParent() == host) restoreMainNavigation();
+    }
+
+    private void restoreMainNavigation() {
+        if (navigation.getParent() != navigationParent) {
+            moveNavigation(navigationParent, navigationParams, navigationSidePadding);
+        }
+    }
+
+    private void moveNavigation(ViewGroup parent, ViewGroup.LayoutParams params, int sidePadding) {
+        ((ViewGroup) navigation.getParent()).removeView(navigation);
+        navigation.setPadding(sidePadding, navigation.getPaddingTop(), sidePadding, navigation.getPaddingBottom());
+        parent.addView(navigation, 0, params);
     }
 
     private void updateNavHighlight(Tab tab) {
         int[] ids = {R.id.nav_history, R.id.nav_search, R.id.nav_recommend,
                 R.id.nav_settings};
         for (int id : ids) {
-            TextView tv = findViewById(id);
+            TextView tv = navigation.findViewById(id);
             boolean selected = tv.getTag() == tab;
             tv.setSelected(selected);
             tv.setTextColor(selected ? getResources().getColor(R.color.accent)
@@ -417,7 +443,7 @@ public class MainActivity extends BaseActivity {
             }
         }
         Fragment shown = fragments.get(current);
-        if (shown instanceof HomeFragment && ((HomeFragment) shown).handleCollapsedHeaderUp(event, focused)) {
+        if (shown instanceof HomeFragment && ((HomeFragment) shown).handleDirectionKey(event, focused)) {
             return true;
         }
         if (shown instanceof SettingsFragment && ((SettingsFragment) shown).handleDirectionKey(event, focused)) {

@@ -20,9 +20,12 @@
         android:layout_marginRight="@dimen/tv_page_gutter"
         android:paddingLeft="8dp"
         android:paddingRight="8dp"
-        android:background="@color/scrim"
         android:textColor="@color/text_primary"
         android:textSize="35sp"
+        android:shadowColor="#CC000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="4"
         android:visibility="gone" />
 
     <ProgressBar

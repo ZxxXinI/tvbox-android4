@@ -66,7 +66,7 @@ public class SettingsFragment extends Fragment {
             R.id.settings_font, R.id.settings_shortcut_hints, R.id.settings_auto_line,
             R.id.settings_intro_skip, R.id.settings_vod_wait, R.id.settings_vod_ad_skip,
             R.id.settings_decoder_mode, R.id.settings_playback_clock, R.id.settings_playback_progress,
-            R.id.settings_stats, R.id.settings_stats_clear
+            R.id.settings_cache_manager, R.id.settings_stats, R.id.settings_stats_clear
     };
     private static final int[] RIGHT_ROWS = {
             R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr, R.id.settings_douban_hot,
@@ -158,6 +158,8 @@ public class SettingsFragment extends Fragment {
             settings.setShowPlaybackClock(!settings.showPlaybackClock());
             refresh();
         });
+        root.findViewById(R.id.settings_cache_manager).setOnClickListener(view ->
+                startActivity(new Intent(requireContext(), com.tvbox.android44.feature.cache.VodCacheActivity.class)));
         root.findViewById(R.id.settings_playback_progress).setOnClickListener(view -> {
             SettingsRepository settings = TvBoxApp.get().settings();
             settings.setShowPlaybackProgress(!settings.showPlaybackProgress());

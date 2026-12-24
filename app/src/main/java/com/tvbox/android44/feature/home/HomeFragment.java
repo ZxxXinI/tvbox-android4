@@ -2,6 +2,7 @@ package com.tvbox.android44.feature.home;
 
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.graphics.Rect;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -11,6 +12,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -61,6 +63,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private static final String ALL_ID = "all";
     private static final String HOT_ID = "douban-hot";
     private static final int CONTINUE_WATCHING_LIMIT = 6;
+    private static final long HEADER_ID = Long.MIN_VALUE;
 
     private StateLayout state;
     private RecyclerView tabsView;
@@ -73,8 +76,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private RecyclerView grid;
     private View continueSection;
     private View browseHeader;
-    private boolean browseHeaderCollapsed;
-    private final Runnable syncBrowseHeader = this::syncBrowseHeaderAtRest;
+    private ViewGroup navigationHost;
     private RecyclerView continueGrid;
     private PosterGridAdapter continueAdapter;
     private PosterGridAdapter adapter;
@@ -95,6 +97,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     private int requestId;
     private int restorePage = 1;
     private Bundle pendingFocus;
+    private Bundle lastHeaderFocus;
     private ApiLine preferredApi;
     private ApiLine activeApi;
     private List<ApiLine> sourceOptions;
@@ -156,19 +159,20 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
 
     private void bindHomeViews(View root) {
         state = root.findViewById(R.id.home_state);
-        browseHeader = root.findViewById(R.id.home_browse_header);
-        sourceStats = root.findViewById(R.id.home_source_stats);
+        browseHeader = getLayoutInflater().inflate(R.layout.section_home_header, null, false);
+        navigationHost = browseHeader.findViewById(R.id.home_navigation_host);
+        sourceStats = browseHeader.findViewById(R.id.home_source_stats);
         if (sourceStats != null && getResources().getConfiguration().screenWidthDp < 640) {
             sourceStats.setVisibility(View.GONE);
         }
-        sectionTitle = root.findViewById(R.id.home_section_title);
-        TextView recentLabel = root.findViewById(R.id.home_recent_limit);
+        sectionTitle = browseHeader.findViewById(R.id.home_section_title);
+        TextView recentLabel = browseHeader.findViewById(R.id.home_recent_limit);
         if (recentLabel != null) recentLabel.setText(getString(R.string.tv_resume_limit, CONTINUE_WATCHING_LIMIT));
-        tabsView = root.findViewById(R.id.home_tabs);
-        subTabsView = root.findViewById(R.id.home_sub_tabs);
-        filterButton = root.findViewById(R.id.home_filters);
+        tabsView = browseHeader.findViewById(R.id.home_tabs);
+        subTabsView = browseHeader.findViewById(R.id.home_sub_tabs);
+        filterButton = browseHeader.findViewById(R.id.home_filters);
         filterButton.setOnClickListener(view -> showFilterMenu());
-        statusView = root.findViewById(R.id.home_status);
+        statusView = browseHeader.findViewById(R.id.home_status);
         statusView.setOnClickListener(view -> {
             if (!pageRetry || loadingMore) return;
             pageRetry = false;
@@ -176,8 +180,8 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             loadNextPage();
         });
         grid = root.findViewById(R.id.home_grid);
-        continueSection = root.findViewById(R.id.home_continue_section);
-        continueGrid = root.findViewById(R.id.home_continue_grid);
+        continueSection = browseHeader.findViewById(R.id.home_continue_section);
+        continueGrid = browseHeader.findViewById(R.id.home_continue_grid);
         continueGrid.setLayoutManager(new LinearLayoutManager(getActivity(), LinearLayoutManager.HORIZONTAL, false));
         continueAdapter = new PosterGridAdapter((entry, position) -> {
             if (!(entry.payload instanceof WatchHistoryItem) || getActivity() == null) return;
@@ -193,9 +197,21 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                 getActivity(), LinearLayoutManager.HORIZONTAL, false));
 
         int columns = columnsForScale();
-        grid.setLayoutManager(new GridLayoutManager(getActivity(), columns));
+        GridLayoutManager layout = new GridLayoutManager(getActivity(), columns);
+        layout.setSpanSizeLookup(new GridLayoutManager.SpanSizeLookup() {
+            @Override public int getSpanSize(int position) {
+                return position == 0 ? layout.getSpanCount() : 1;
+            }
+        });
+        grid.setLayoutManager(layout);
         int spacing = (int) (getResources().getDisplayMetrics().density * 10);
-        grid.addItemDecoration(new GridSpacingDecoration(spacing));
+        grid.addItemDecoration(new GridSpacingDecoration(spacing) {
+            @Override public void getItemOffsets(Rect offsets, View view, RecyclerView parent,
+                                                 RecyclerView.State state) {
+                if (view == browseHeader) offsets.setEmpty();
+                else super.getItemOffsets(offsets, view, parent, state);
+            }
+        });
 
         adapter = new PosterGridAdapter(new PosterGridAdapter.OnPosterClick() {
             @Override
@@ -203,19 +219,12 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                 onCardClick(entry);
             }
         }, 1.25f);
-        grid.setAdapter(adapter);
+        ConcatAdapter.Config config = new ConcatAdapter.Config.Builder()
+                .setStableIdMode(ConcatAdapter.Config.StableIdMode.SHARED_STABLE_IDS).build();
+        grid.setAdapter(new ConcatAdapter(config, new HeaderAdapter(browseHeader), adapter));
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
             @Override
-            public void onScrollStateChanged(@NonNull RecyclerView list, int newState) {
-                if (newState == RecyclerView.SCROLL_STATE_IDLE) scheduleBrowseHeaderSync(list);
-                else list.removeCallbacks(syncBrowseHeader);
-            }
-
-            @Override
             public void onScrolled(@NonNull RecyclerView list, int dx, int dy) {
-                if (dy != 0 && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
-                    scheduleBrowseHeaderSync(list);
-                }
                 maybeLoadMore();
             }
         });
@@ -234,54 +243,88 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             }
         });
         subTabsView.setAdapter(subTabsAdapter);
-
+        attachNavigation();
+        grid.addOnChildAttachStateChangeListener(new RecyclerView.OnChildAttachStateChangeListener() {
+            @Override public void onChildViewAttachedToWindow(@NonNull View view) {
+                if (pendingFocus != null) grid.post(() -> restorePendingFocus());
+            }
+            @Override public void onChildViewDetachedFromWindow(@NonNull View view) {}
+        });
     }
 
-    private void scheduleBrowseHeaderSync(RecyclerView list) {
-        list.removeCallbacks(syncBrowseHeader);
-        // Changing the viewport while dragging shifts the next touch event's local coordinates.
-        list.post(syncBrowseHeader);
-    }
-
-    private void syncBrowseHeaderAtRest() {
-        RecyclerView list = grid;
-        if (list == null || browseHeader == null || isHidden() || state.isShowingStatus()
-                || list.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
-        boolean collapse = list.canScrollVertically(-1);
-        if (collapse == browseHeaderCollapsed) return;
-        if (collapse) {
-            View navigation = list.getRootView().findViewById(R.id.nav_bar);
-            if (browseHeader.hasFocus() || (navigation != null && navigation.hasFocus())) {
-                // Keep remote focus inside the grid when the header disappears.
-                GridLayoutManager layout = (GridLayoutManager) list.getLayoutManager();
-                int position = layout.findFirstCompletelyVisibleItemPosition();
-                if (position == RecyclerView.NO_POSITION) position = layout.findFirstVisibleItemPosition();
-                View card = layout.findViewByPosition(position);
-                if (card == null || !card.requestFocus() || !list.canScrollVertically(-1)) return;
+    public boolean handleDirectionKey(KeyEvent event, @Nullable View focused) {
+        if (grid == null || isHidden() || focused == null
+                || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+        int key = event.getKeyCode();
+        boolean hasContinue = continueSection.getVisibility() == View.VISIBLE;
+        boolean hasSubTabs = subTabsView.getVisibility() == View.VISIBLE;
+        boolean statusFocusable = statusView.isShown() && statusView.isFocusable();
+        boolean atLastHeaderRow = focused == statusView
+                || (!statusFocusable && (hasContinue ? continueGrid.hasFocus()
+                    : hasSubTabs ? subTabsView.hasFocus() : tabsView.hasFocus() || focused == filterButton));
+        if (key == KeyEvent.KEYCODE_DPAD_DOWN && atLastHeaderRow && adapter.getItemCount() > 0) {
+            lastHeaderFocus = PageFocusState.capture(browseHeader);
+            Bundle target = new Bundle();
+            target.putInt("list", R.id.home_grid);
+            target.putInt("position", 1);
+            target.putLong("item", adapter.getItemId(0));
+            restorePageFocus(target);
+            return true;
+        }
+        RecyclerView.ViewHolder card = grid.findContainingViewHolder(focused);
+        if (key != KeyEvent.KEYCODE_DPAD_UP || card == null
+                || card.getAbsoluteAdapterPosition() < 1
+                || card.getAbsoluteAdapterPosition() > ((GridLayoutManager) grid.getLayoutManager()).getSpanCount()) {
+            return false;
+        }
+        if (lastHeaderFocus != null) {
+            int previousList = lastHeaderFocus.getInt("list", View.NO_ID);
+            View previousView = browseHeader.findViewById(lastHeaderFocus.getInt("view", View.NO_ID));
+            if ((!hasContinue && previousList == R.id.home_continue_grid)
+                    || (!hasSubTabs && previousList == R.id.home_sub_tabs)
+                    || (lastHeaderFocus.getLong("item", RecyclerView.NO_ID) == HEADER_ID
+                        && (previousView == null || previousView.getVisibility() != View.VISIBLE
+                            || !previousView.isFocusable()))) {
+                lastHeaderFocus = null;
             }
         }
-        setBrowseHeaderCollapsed(collapse);
-    }
-
-    public boolean handleCollapsedHeaderUp(KeyEvent event, @Nullable View focused) {
-        if (!browseHeaderCollapsed || grid == null || focused == null || event.getKeyCode() != KeyEvent.KEYCODE_DPAD_UP
-                || event.getAction() != KeyEvent.ACTION_DOWN || isHidden()) return false;
-        RecyclerView.ViewHolder card = grid.findContainingViewHolder(focused);
-        if (card == null || card.getAdapterPosition() == RecyclerView.NO_POSITION
-                || card.getAdapterPosition() >= ((GridLayoutManager) grid.getLayoutManager()).getSpanCount()) return false;
-        setBrowseHeaderCollapsed(false);
-        View history = grid.getRootView().findViewById(R.id.nav_history);
-        return history != null && history.requestFocus();
-    }
-
-    private void setBrowseHeaderCollapsed(boolean collapsed) {
-        if (browseHeader == null) return;
-        grid.removeCallbacks(syncBrowseHeader);
-        browseHeaderCollapsed = collapsed;
-        browseHeader.setVisibility(collapsed ? View.GONE : View.VISIBLE);
-        if (getActivity() instanceof MainActivity) {
-            ((MainActivity) getActivity()).setHomeNavigationCollapsed(collapsed);
+        Bundle target = lastHeaderFocus;
+        if (target == null) {
+            target = new Bundle();
+            if (statusFocusable) {
+                target.putInt("view", statusView.getId());
+                target.putLong("item", HEADER_ID);
+            } else {
+                target.putInt("list", hasContinue ? R.id.home_continue_grid
+                        : hasSubTabs ? R.id.home_sub_tabs : R.id.home_tabs);
+                target.putInt("position", 0);
+            }
         }
+        restorePageFocus(target);
+        return true;
+    }
+
+    private void attachNavigation() {
+        if (navigationHost != null && getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).attachHomeNavigation(navigationHost);
+        }
+    }
+
+    private static final class HeaderAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+        private final View header;
+
+        HeaderAdapter(View header) {
+            this.header = header;
+            setHasStableIds(true);
+        }
+
+        @NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            return new RecyclerView.ViewHolder(header) {};
+        }
+
+        @Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {}
+        @Override public int getItemCount() { return 1; }
+        @Override public long getItemId(int position) { return HEADER_ID; }
     }
 
     @Override public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
@@ -579,7 +622,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     // ===== 数据加载 =====
 
     private void reload(boolean allowBackup) {
-        setBrowseHeaderCollapsed(false);
+        grid.scrollToPosition(0);
         if (adoptLatestSource()) allowBackup = true;
         sourceOptions = TvBoxApp.get().settings().allApis();
         cancelRequests();
@@ -629,7 +672,7 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
             if (requestedPage == 1) {
                 adapter.setEntries(entries);
                 state.showContent();
-                focusFirstPosterIfNeeded();
+                focusHomeIfNeeded();
             } else {
                 adapter.appendEntries(entries);
             }
@@ -861,16 +904,16 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
                 state.showEmpty("当前分类暂无内容");
             } else {
                 state.showContent();
-                focusFirstPosterIfNeeded();
+                focusHomeIfNeeded();
             }
         }
         loadingMore = false;
     }
 
-    private void focusFirstPosterIfNeeded() {
-        if (!isHidden() && pendingFocus == null && grid.getRootView().findFocus() == null
-                && grid.getChildCount() > 0) {
-            grid.getChildAt(0).requestFocus();
+    private void focusHomeIfNeeded() {
+        if (!isHidden() && pendingFocus == null && grid.getRootView().findFocus() == null) {
+            View first = browseHeader.findViewById(R.id.nav_history);
+            if (first != null) first.requestFocus();
         }
     }
 
@@ -878,13 +921,10 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         if (loadingMore || pageRetry || page >= pageCount || !isAdded()) {
             return;
         }
-        GridLayoutManager lm = (GridLayoutManager) grid.getLayoutManager();
-        if (lm == null) {
-            return;
-        }
-        int lastVisible = lm.findLastVisibleItemPosition();
         int total = adapter.getItemCount();
-        if (total > 0 && lastVisible >= total - 6) {
+        GridLayoutManager layout = (GridLayoutManager) grid.getLayoutManager();
+        int lastVisible = layout.findLastVisibleItemPosition();
+        if (total > 0 && lastVisible > 0 && lastVisible >= total - 5) {
             loadNextPage();
         }
     }
@@ -1003,12 +1043,17 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     @Override public void restorePageFocus(Bundle focused) {
         if (focused != null) {
             pendingFocus = focused;
-            int savedList = focused.getInt("list", View.NO_ID);
-            if (savedList == R.id.home_continue_grid || savedList == R.id.home_tabs || savedList == R.id.home_sub_tabs) {
-                setBrowseHeaderCollapsed(false);
-            }
         }
         restorePendingFocus();
+    }
+
+    private boolean isHeaderBookmark() {
+        if (pendingFocus == null) return false;
+        int list = pendingFocus.getInt("list", View.NO_ID);
+        return list == R.id.home_continue_grid || list == R.id.home_tabs || list == R.id.home_sub_tabs
+                || pendingFocus.getLong("item", RecyclerView.NO_ID) == HEADER_ID
+                || (list == View.NO_ID && browseHeader.findViewById(
+                        pendingFocus.getInt("view", View.NO_ID)) != null);
     }
 
     private boolean isContinueBookmark() {
@@ -1016,18 +1061,28 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
     }
 
     private void restorePendingFocus() {
-        if (!isHidden() && (isContinueBookmark() || restorePage <= page)
-                && PageFocusState.restore(getView(), pendingFocus)) pendingFocus = null;
+        if (grid == null || isHidden() || pendingFocus == null) return;
+        if (isHeaderBookmark()) {
+            if (grid.findViewHolderForAdapterPosition(0) == null) {
+                grid.scrollToPosition(0);
+                return;
+            }
+            Bundle bookmark = new Bundle(pendingFocus);
+            if (bookmark.getLong("item", RecyclerView.NO_ID) == HEADER_ID) bookmark.remove("list");
+            if (PageFocusState.restore(browseHeader, bookmark)) pendingFocus = null;
+        } else if (restorePage <= page && adapter.getItemCount() > 0
+                && PageFocusState.restore(getView(), pendingFocus)) {
+            pendingFocus = null;
+        }
     }
 
     @Override public void onHiddenChanged(boolean hidden) {
         super.onHiddenChanged(hidden);
-        if (hidden && grid != null) grid.removeCallbacks(syncBrowseHeader);
         if (hidden && cancelHotLookup()) renderStatus();
         if (!hidden && getView() != null) {
+            attachNavigation();
             refreshContinueWatching();
             refreshHomeSource();
-            setBrowseHeaderCollapsed(browseHeaderCollapsed);
             restorePageFocus(pendingFocus);
         }
     }
@@ -1037,7 +1092,10 @@ public class HomeFragment extends Fragment implements PageFocusState.Owner, Hist
         ++requestId;
         sourceReady = false;
         cancelRequests();
-        setBrowseHeaderCollapsed(false);
+        if (navigationHost != null && getActivity() instanceof MainActivity) {
+            ((MainActivity) getActivity()).releaseHomeNavigation(navigationHost);
+        }
+        navigationHost = null;
         browseHeader = null;
         TvBoxApp.get().history().removeListener(this);
         super.onDestroyView();
