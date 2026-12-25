@@ -272,6 +272,40 @@ public class LivePagesTest {
         assertLine(activity, "one");
     }
 
+    @Test public void automaticRefreshKeepsPlayerWhileRemappingLineAddress() throws Exception {
+        serveTelevision("one", "two", "three");
+        TestLiveTvActivity activity = openTelevision();
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertLine(activity, "two");
+        ControlledLivePlayer oldPlayer = activity.current;
+        applyAutomaticList(activity, televisionPlaylist("two", "one", "three"));
+        assertSame(oldPlayer, activity.current);
+        assertLine(activity, "two");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertLine(activity, "one");
+    }
+
+    @Test public void automaticRefreshDoesNotInterruptAStreamRemovedFromTheNewList() throws Exception {
+        serveTelevision("one", "two");
+        TestLiveTvActivity activity = openTelevision();
+        ControlledLivePlayer oldPlayer = activity.current;
+        applyAutomaticList(activity, televisionPlaylist("new-one", "new-two"));
+        assertSame(oldPlayer, activity.current);
+        assertLine(activity, "one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertLine(activity, "other-one");
+        sendKey(activity, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertLine(activity, "new-one");
+    }
+
+    private static void applyAutomaticList(TestLiveTvActivity activity, String playlist) {
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(activity, "setChannels",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, TvBoxApp.get().settings().iptvUrl()),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(java.util.List.class,
+                        com.tvbox.android44.domain.parser.IptvTextParser.parse(playlist)),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, true));
+    }
+
     private AtomicReference<String> serveTelevision(String... lines) {
         AtomicReference<String> playlist = new AtomicReference<>(televisionPlaylist(lines));
         server.setDispatcher(new Dispatcher() {

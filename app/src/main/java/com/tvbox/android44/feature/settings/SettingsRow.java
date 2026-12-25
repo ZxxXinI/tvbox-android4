@@ -5,8 +5,12 @@ import android.content.res.TypedArray;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.appcompat.widget.SwitchCompat;
 
 import com.tvbox.android44.R;
 
@@ -14,6 +18,8 @@ import com.tvbox.android44.R;
 public final class SettingsRow extends LinearLayout {
     private final TextView label;
     private final TextView value;
+    private final TextView indicator;
+    private SwitchCompat toggle;
 
     public SettingsRow(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -37,7 +43,7 @@ public final class SettingsRow extends LinearLayout {
         addView(label, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
         addView(value, valueLayout);
 
-        TextView indicator = text(context, 18, R.color.accent);
+        indicator = text(context, 18, R.color.accent);
         indicator.setText(R.string.settings_row_arrow);
         LayoutParams indicatorLayout = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         indicatorLayout.leftMargin = dp(7);
@@ -57,6 +63,36 @@ public final class SettingsRow extends LinearLayout {
         value.setText(text);
         value.setVisibility(TextUtils.isEmpty(text) ? GONE : VISIBLE);
         updateAccessibility();
+    }
+
+    public void setToggleState(boolean checked) {
+        if (toggle == null) {
+            indicator.setVisibility(GONE);
+            toggle = new SwitchCompat(getContext()) {
+                @Override public boolean onTouchEvent(MotionEvent event) {
+                    // Taps and D-pad clicks both go through the single settings row.
+                    return false;
+                }
+            };
+            toggle.setFocusable(false);
+            toggle.setClickable(false);
+            toggle.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            addView(toggle, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            value.getLayoutParams().width = LayoutParams.WRAP_CONTENT;
+            ((LayoutParams) value.getLayoutParams()).weight = 0;
+            ((LayoutParams) value.getLayoutParams()).rightMargin = dp(8);
+        }
+        toggle.setChecked(checked);
+        setValue(getResources().getText(checked ? R.string.enabled : R.string.disabled));
+    }
+
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if (toggle != null) {
+            info.setClassName("android.widget.Switch");
+            info.setCheckable(true);
+            info.setChecked(toggle.isChecked());
+        }
     }
 
     private void updateAccessibility() {

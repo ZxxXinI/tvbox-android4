@@ -47,6 +47,7 @@ public class SettingsRepository {
 
     private static final String PREFS = "settings";
     private static final String KEY_CURRENT_API = "current_api_id";
+    private static final String KEY_USE_DEFAULT_APIS = "use_default_apis";
     private static final String KEY_HOME_SOURCE_PROMPT_HANDLED = "home_source_prompt_handled";
     private static final String KEY_CUSTOM_APIS = "custom_apis";
     private static final String KEY_LEGACY_THEME = "theme";
@@ -100,10 +101,25 @@ public class SettingsRepository {
 
     // ===== 视频来源 =====
 
-    /** 全部可用来源：内置在前 + 自定义在后。 */
+    public boolean useDefaultApis() {
+        return prefs.getBoolean(KEY_USE_DEFAULT_APIS, true);
+    }
+
+    public synchronized void setUseDefaultApis(boolean enabled) {
+        SharedPreferences.Editor edit = prefs.edit().putBoolean(KEY_USE_DEFAULT_APIS, enabled);
+        saveResolvedApi(edit, enabledApis(enabled, customApis()));
+        edit.apply();
+    }
+
+    /** The shared set of enabled VOD sources, in selection order. */
     public List<ApiLine> allApis() {
-        List<ApiLine> all = catalog == null ? BuiltInSources.all() : new ArrayList<>(catalog.defaults());
-        all.addAll(customApis());
+        return enabledApis(useDefaultApis(), customApis());
+    }
+
+    private List<ApiLine> enabledApis(boolean useDefaults, List<ApiLine> customs) {
+        List<ApiLine> all = new ArrayList<>();
+        if (useDefaults) all.addAll(catalog == null ? BuiltInSources.all() : catalog.defaults());
+        all.addAll(customs);
         return all;
     }
 
@@ -119,16 +135,29 @@ public class SettingsRepository {
         return new ArrayList<ApiLine>();
     }
 
-    /** 当前主来源；未知 ID 回退第一个内置来源。 */
+    /** The first enabled source is the fallback; null means no source is enabled. */
     public ApiLine currentApi() {
-        String id = prefs.getString(KEY_CURRENT_API, "liangzi");
-        List<ApiLine> sources = allApis();
-        for (ApiLine l : sources) {
-            if (l.id.equals(id)) {
-                return l;
-            }
-        }
-        return sources.get(0);
+        return resolveApi(allApis());
+    }
+
+    private ApiLine resolveApi(List<ApiLine> sources) {
+        ApiLine chosen = findApi(sources, prefs.getString(KEY_CURRENT_API, "liangzi"));
+        return chosen != null ? chosen : sources.isEmpty() ? null : sources.get(0);
+    }
+
+    public ApiLine findEnabledApi(String id) {
+        return findApi(allApis(), id);
+    }
+
+    private static ApiLine findApi(List<ApiLine> sources, String id) {
+        for (ApiLine source : sources) if (source.id.equals(id)) return source;
+        return null;
+    }
+
+    private void saveResolvedApi(SharedPreferences.Editor edit, List<ApiLine> sources) {
+        ApiLine chosen = resolveApi(sources);
+        if (chosen == null) edit.remove(KEY_CURRENT_API);
+        else edit.putString(KEY_CURRENT_API, chosen.id);
     }
 
     public boolean isPreferredApi(String id) {
@@ -143,27 +172,24 @@ public class SettingsRepository {
         prefs.edit().putBoolean(KEY_HOME_SOURCE_PROMPT_HANDLED, true).apply();
     }
 
-    public void setCurrentApi(String id) {
-        for (ApiLine l : allApis()) {
-            if (l.id.equals(id)) {
-                prefs.edit().putString(KEY_CURRENT_API, id).apply();
-                return;
-            }
-        }
+    public synchronized void setCurrentApi(String id) {
+        if (findEnabledApi(id) != null) prefs.edit().putString(KEY_CURRENT_API, id).apply();
     }
 
     /** 新增自定义来源：随机稳定 ID；URL 规范化；名称去重靠 ID 不靠名称。 */
-    public ApiLine addCustomApi(String name, String baseUrl) {
+    public synchronized ApiLine addCustomApi(String name, String baseUrl) {
         String normalUrl = normalizeBaseUrl(baseUrl);
         ApiLine line = new ApiLine("custom-" + UUID.randomUUID().toString().substring(0, 8),
                 name.trim(), normalUrl, false);
         List<ApiLine> customs = customApis();
         customs.add(line);
-        prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(customs)).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(customs));
+        if (!useDefaultApis()) saveResolvedApi(edit, customs);
+        edit.apply();
         return line;
     }
 
-    public void removeCustomApi(String id) {
+    public synchronized void removeCustomApi(String id) {
         List<ApiLine> customs = customApis();
         List<ApiLine> next = new ArrayList<ApiLine>();
         for (ApiLine l : customs) {
@@ -171,7 +197,9 @@ public class SettingsRepository {
                 next.add(l);
             }
         }
-        prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(next)).apply();
+        SharedPreferences.Editor edit = prefs.edit().putString(KEY_CUSTOM_APIS, gson.toJson(next));
+        saveResolvedApi(edit, enabledApis(useDefaultApis(), next));
+        edit.apply();
     }
 
     /** URL 规范化：trim、补全末尾 /、限制 http/https。 */
@@ -418,6 +446,11 @@ public class SettingsRepository {
 
     public String iptvUrl() {
         return prefs.getString(KEY_IPTV_URL, BuildConfig.IPTV_SOURCE_URL);
+    }
+
+    public boolean hasCustomIptvUrl() {
+        String url = iptvUrl();
+        return !url.isEmpty() && !BuildConfig.IPTV_SOURCE_URL.equals(url);
     }
 
     public void setIptvUrl(String url) {

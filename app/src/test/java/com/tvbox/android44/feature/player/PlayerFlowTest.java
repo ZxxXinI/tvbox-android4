@@ -37,14 +37,17 @@ import static org.junit.Assert.*;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class PlayerFlowTest {
     public static class LocalApplication extends TvBoxApp {
-        TestSettings localSettings;
+        SettingsRepository localSettings;
         MovieRepository localMovies;
         DetailSupplement localSupplement;
         void configure(String url) {
             configure(new ApiLine("local", "测试源", url, false));
         }
         void configure(ApiLine... sources) {
-            localSettings = new TestSettings(sources);
+            configure(new TestSettings(sources));
+        }
+        void configure(SettingsRepository settings) {
+            localSettings = settings;
             localMovies = new MovieRepository(executors().network(), executors().sourceRequests());
             localSupplement = new DetailSupplement(executors().network(), localMovies, localSettings);
         }
@@ -797,6 +800,47 @@ public class PlayerFlowTest {
         assertTrue(line(player).startsWith("backup|"));
         assertEquals(1, (int) ReflectionHelpers.getField(player, "episodeIndex"));
         assertEquals(28000, player.current().position);
+    }
+
+    @Test public void customOnlyResumeDoesNotTrySavedDefaultAddressAndFindsCustomBackup() throws Exception {
+        ApiLine defaultSource = new ApiLine("liangzi", "Default", server.url("/default/").toString(), true);
+        ReflectionHelpers.setField(app.sourceCatalog(), "defaults", Collections.singletonList(defaultSource));
+        SettingsRepository settings = new SettingsRepository(app, app.sourceCatalog());
+        ApiLine custom = settings.addCustomApi("Backup", server.url("/custom/").toString());
+        settings.setUseDefaultApis(false);
+        app.configure(settings);
+        java.util.concurrent.atomic.AtomicInteger defaultRequests = new java.util.concurrent.atomic.AtomicInteger();
+        server.setDispatcher(new Dispatcher() {
+            @Override public MockResponse dispatch(RecordedRequest request) {
+                if (!request.getPath().startsWith("/custom/")) {
+                    defaultRequests.incrementAndGet();
+                    return new MockResponse().setResponseCode(503);
+                }
+                return new MockResponse().setBody("{\"list\":[{\"vod_id\":44,\"type_id\":1,\"vod_name\":\"测试影片\","
+                        + "\"vod_play_from\":\"hls\",\"vod_play_url\":\"第2集$https://example.com/custom.mp4\"}]}");
+            }
+        });
+        WatchHistoryItem saved = new WatchHistoryItem();
+        saved.apiLineId = defaultSource.id;
+        saved.movieId = "1";
+        saved.movieName = "测试影片";
+        saved.lineId = defaultSource.id + "|line";
+        saved.episodeTitle = "第2集";
+        saved.episodeUrl = server.url("/default/saved.mp4").toString();
+        saved.position = 28000;
+        saved.duration = 100000;
+        TestPlayerActivity screen = player(new Intent(app, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_API_ID, saved.apiLineId)
+                .putExtra(PlayerActivity.EXTRA_MOVIE_ID, saved.movieId)
+                .putExtra(PlayerActivity.EXTRA_LINE_ID, saved.lineId)
+                .putExtra(PlayerActivity.EXTRA_FALLBACK_URL, saved.episodeUrl)
+                .putExtra(PlayerActivity.EXTRA_RESUME_POSITION, saved.position)
+                .putExtra(PlayerActivity.EXTRA_HISTORY_ITEM, saved));
+        await(() -> !screen.players.isEmpty());
+        assertEquals(1, screen.players.size());
+        assertTrue(line(screen).startsWith(custom.id + "|"));
+        assertEquals(28000, screen.current().position);
+        assertEquals(0, defaultRequests.get());
     }
 
     @Test public void recoveryExhaustionDoesNotReplaceHistoryWithAnUnmatchedEpisode() throws Exception {

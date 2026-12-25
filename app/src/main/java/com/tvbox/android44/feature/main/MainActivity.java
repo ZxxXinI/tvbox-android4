@@ -39,6 +39,7 @@ import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.feature.settings.HomeSourcePicker;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -135,7 +136,7 @@ public class MainActivity extends BaseActivity {
     @Override protected void onStart() {
         super.onStart();
         final TvBoxApp app = TvBoxApp.get();
-        if (BuildConfig.SOURCE_CATALOG_SYNC) {
+        if (BuildConfig.SOURCE_CATALOG_SYNC && app.settings().useDefaultApis()) {
             if (app.settings().isHomeSourcePromptHandled()) app.sourceCatalog().checkForUpdates();
             else app.sourceCatalog().checkForUpdates(() -> {
                 if (isFinishing() || isActivityDestroyed()) return;
@@ -198,7 +199,9 @@ public class MainActivity extends BaseActivity {
         if (!foreground || !catalogCheckedForOnboarding || current != Tab.HOME
                 || isFinishing() || isActivityDestroyed() || onboardingPicker != null || startupPrompt != null
                 || TvBoxApp.get().settings().isHomeSourcePromptHandled()) return;
-        onboardingPicker = new HomeSourcePicker(this, TvBoxApp.get().settings().allApis(),
+        List<ApiLine> sources = TvBoxApp.get().settings().allApis();
+        if (sources.isEmpty()) return;
+        onboardingPicker = new HomeSourcePicker(this, sources,
                 TvBoxApp.get().settings().currentApi(), true, selected -> {
             onboardingPicker = null;
             TvBoxApp.get().settings().markHomeSourcePromptHandled();
@@ -218,12 +221,18 @@ public class MainActivity extends BaseActivity {
         for (ApiLine source : TvBoxApp.get().settings().allApis()) {
             if (source.id.equals(selected.id) && source.addresses().equals(selected.addresses())) {
                 TvBoxApp.get().settings().setCurrentApi(selected.id);
-                Fragment home = fragments.get(Tab.HOME);
-                if (home instanceof HomeFragment) ((HomeFragment) home).onPreferredSourceSelected();
+                onVodSourcesChanged();
                 return;
             }
         }
         Toast.makeText(this, R.string.source_picker_changed, Toast.LENGTH_SHORT).show();
+    }
+
+    public void onVodSourcesChanged() {
+        Fragment home = fragments.get(Tab.HOME);
+        if (home instanceof HomeFragment) ((HomeFragment) home).onPreferredSourceSelected();
+        Fragment search = fragments.get(Tab.SEARCH);
+        if (search instanceof SearchFragment) ((SearchFragment) search).onVodSourcesChanged();
     }
 
     @Override protected void onStop() {
@@ -274,7 +283,8 @@ public class MainActivity extends BaseActivity {
         if (tab != Tab.HOME) closeOnboardingPicker();
         current = tab;
         if (tab != Tab.HOME) restoreMainNavigation();
-        if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC) {
+        if (tab == Tab.HOME && fromUser && BuildConfig.SOURCE_CATALOG_SYNC
+                && TvBoxApp.get().settings().useDefaultApis()) {
             TvBoxApp.get().sourceCatalog().checkForUpdates();
         }
         updateNavHighlight(tab);
@@ -355,6 +365,8 @@ public class MainActivity extends BaseActivity {
         decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
         decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
         decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
+        Fragment searchPage = fragments.get(Tab.SEARCH);
+        if (searchPage instanceof SearchFragment) ((SearchFragment) searchPage).refreshShortcutHints();
     }
 
     public void attachHomeNavigation(ViewGroup host) {
@@ -380,6 +392,9 @@ public class MainActivity extends BaseActivity {
     }
 
     private void updateNavHighlight(Tab tab) {
+        // The split search page already has its own submit action; hide the redundant top tab.
+        navigation.findViewById(R.id.nav_search).setVisibility(
+                tab == Tab.SEARCH && SearchFragment.usesTvKeyboard(this) ? View.GONE : View.VISIBLE);
         int[] ids = {R.id.nav_history, R.id.nav_search, R.id.nav_recommend,
                 R.id.nav_settings};
         for (int id : ids) {
@@ -444,6 +459,9 @@ public class MainActivity extends BaseActivity {
         }
         Fragment shown = fragments.get(current);
         if (shown instanceof HomeFragment && ((HomeFragment) shown).handleDirectionKey(event, focused)) {
+            return true;
+        }
+        if (shown instanceof SearchFragment && ((SearchFragment) shown).handleDirectionKey(event, focused)) {
             return true;
         }
         if (shown instanceof SettingsFragment && ((SettingsFragment) shown).handleDirectionKey(event, focused)) {

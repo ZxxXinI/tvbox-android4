@@ -446,7 +446,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private void loadDetailAndPlay(boolean refresh) {
         buffering.setVisibility(View.VISIBLE);
         if (detailRequest != null) detailRequest.cancel();
-        ApiLine api = findApi(apiId);
+        ApiLine api = TvBoxApp.get().settings().findEnabledApi(apiId);
         if (api == null) {
             if (resumeHistory != null) tryFallbackUrl();
             else showError(getString(R.string.source_unavailable_search));
@@ -478,7 +478,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void tryFallbackUrl() {
         // 历史恢复：详情取不到时短期尝试旧地址（提示用户）
-        if (fallbackUrl != null && okhttp3.HttpUrl.parse(fallbackUrl) != null) {
+        if (fallbackUrl != null && okhttp3.HttpUrl.parse(fallbackUrl) != null
+                && (hasCompletedCache(resumeHistory) || canUseOnlineLine(lineId, apiId))) {
             usingLastUrl = true;
             if (lineId == null || lineId.isEmpty()) lineId = "history";
             showHint(getString(hasCompletedCache(resumeHistory) ? R.string.cache_offline_hint : R.string.player_fallback_hint));
@@ -523,7 +524,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         result.typeName = source.typeName;
         result.remarks = source.remarks;
         result.posterUrl = source.posterUrl;
-        result.playSources.addAll(source.playSources);
+        for (PlaySource line : source.playSources) {
+            if (canUseOnlineLine(line.lineId, source.apiLineId)) result.playSources.add(line);
+        }
         result.availableSourceIds.addAll(source.availableSourceIds);
         return result;
     }
@@ -560,6 +563,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     private void recoverHistory() {
         if (stopped || isFinishing() || isActivityDestroyed()) return;
+        if (TvBoxApp.get().settings().allApis().isEmpty()) {
+            cancelResumeSearch();
+            showError(getString(R.string.source_none_enabled_hint));
+            return;
+        }
         if (!TvBoxApp.get().settings().autoLineSwitch()) {
             cancelResumeSearch();
             showError(getString(R.string.player_resume_not_found));
@@ -640,13 +648,12 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         return null;
     }
 
-    private ApiLine findApi(String id) {
-        for (ApiLine l : TvBoxApp.get().settings().allApis()) {
-            if (l.id.equals(id)) {
-                return l;
-            }
-        }
-        return null;
+    private static boolean canUseOnlineLine(String lineId, String apiId) {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        if (settings.useDefaultApis()) return true;
+        int separator = lineId == null ? -1 : lineId.indexOf('|');
+        String owner = separator > 0 ? lineId.substring(0, separator) : apiId;
+        return settings.findEnabledApi(owner) != null;
     }
 
     private void startPlayback() {
@@ -853,7 +860,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         final long now = System.currentTimeMillis();
         List<PlaySource> matchingLines = new ArrayList<>();
         for (PlaySource source : movie.playSources) {
-            if (matchingEpisodeIndex(source) >= 0) matchingLines.add(source);
+            if (canUseOnlineLine(source.lineId, movie.apiLineId) && matchingEpisodeIndex(source) >= 0) {
+                matchingLines.add(source);
+            }
         }
         PlaySource next = AutoSwitchPolicy.pickNext(matchingLines, lineId, triedLines,
                 new AutoSwitchPolicy.HealthLookup() {

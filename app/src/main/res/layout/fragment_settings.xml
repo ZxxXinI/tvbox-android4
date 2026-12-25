@@ -219,6 +219,12 @@
                         android:text="@string/settings_home_source" />
 
                     <com.tvbox.android44.feature.settings.SettingsRow
+                        android:id="@+id/settings_default_apis"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/settings_use_default_sources" />
+
+                    <com.tvbox.android44.feature.settings.SettingsRow
                         android:id="@+id/settings_api_manage"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -235,6 +241,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/settings_douban_hot" />
+
                 </LinearLayout>
 
                 <TextView

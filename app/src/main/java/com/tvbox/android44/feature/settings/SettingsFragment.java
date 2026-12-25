@@ -69,7 +69,8 @@ public class SettingsFragment extends Fragment {
             R.id.settings_cache_manager, R.id.settings_stats, R.id.settings_stats_clear
     };
     private static final int[] RIGHT_ROWS = {
-            R.id.settings_api, R.id.settings_api_manage, R.id.settings_api_qr, R.id.settings_douban_hot,
+            R.id.settings_api, R.id.settings_default_apis, R.id.settings_api_manage, R.id.settings_api_qr,
+            R.id.settings_douban_hot,
             R.id.settings_ai_provider, R.id.settings_ai_key, R.id.settings_ai_qr,
             R.id.settings_check_toggle, R.id.settings_update_action
     };
@@ -193,6 +194,11 @@ public class SettingsFragment extends Fragment {
             public void onClick(View v) {
                 pickApi();
             }
+        });
+        root.findViewById(R.id.settings_default_apis).setOnClickListener(view -> {
+            SettingsRepository settings = TvBoxApp.get().settings();
+            settings.setUseDefaultApis(!settings.useDefaultApis());
+            onVodSourcesChanged();
         });
         root.findViewById(R.id.settings_api_manage).setOnClickListener(new View.OnClickListener() {
             @Override
@@ -460,7 +466,8 @@ public class SettingsFragment extends Fragment {
         String font = s.fontScale();
         btnFont.setValue(getString(SettingsRepository.FONT_LARGE.equals(font) ? R.string.font_large
                 : (SettingsRepository.FONT_XLARGE.equals(font) ? R.string.font_xlarge : R.string.font_normal)));
-        btnApi.setValue(s.currentApi().name);
+        ApiLine currentApi = s.currentApi();
+        btnApi.setValue(currentApi == null ? getString(R.string.source_none_selected) : currentApi.name);
         AiProvider provider = s.aiProvider();
         btnAiProvider.setValue(provider == null ? getString(R.string.not_selected) : provider.name);
         btnAiKey.setValue(SettingsRepository.maskKey(s.aiApiKey()));
@@ -473,6 +480,7 @@ public class SettingsFragment extends Fragment {
         btnIptv.setText(getString(R.string.iptv_url_label, s.iptvUrl()));
         btnPlatform.setText(getString(R.string.platform_url_label, s.platformLiveUrl()));
         View root = btnFont.getRootView();
+        ((SettingsRow) root.findViewById(R.id.settings_default_apis)).setToggleState(s.useDefaultApis());
         ((SettingsRow) root.findViewById(R.id.settings_decoder_mode)).setValue(
                 getString(DECODER_LABELS[VideoDecoderPreference.fromStorage(s.videoDecoderPreference()).ordinal()]));
         showOptionState(root, R.id.settings_playback_clock, s.showPlaybackClock());
@@ -533,7 +541,12 @@ public class SettingsFragment extends Fragment {
         if (sourcePicker != null) return;
         refresh();
         SettingsRepository settings = TvBoxApp.get().settings();
-        sourcePicker = new HomeSourcePicker(requireActivity(), settings.allApis(), settings.currentApi(), false, selected -> {
+        List<ApiLine> sources = settings.allApis();
+        if (sources.isEmpty()) {
+            toast(getString(R.string.source_none_enabled_hint));
+            return;
+        }
+        sourcePicker = new HomeSourcePicker(requireActivity(), sources, settings.currentApi(), false, selected -> {
             sourcePicker = null;
             if (getView() == null || isHidden() || !(getActivity() instanceof MainActivity)) return;
             if (selected != null) ((MainActivity) requireActivity()).chooseHomeSource(selected);
@@ -564,25 +577,26 @@ public class SettingsFragment extends Fragment {
                     @Override
                     public void onChoice(int index) {
                         final ApiLine target = customs.get(index);
-                        boolean wasCurrent =
-                                target.id.equals(TvBoxApp.get().settings().currentApi().id);
+                        ApiLine current = TvBoxApp.get().settings().currentApi();
+                        boolean wasCurrent = current != null && target.id.equals(current.id);
                         TvDialogs.confirm(getActivity(), "删除自定义接口",
                                 "确定删除「" + target.name + "」吗？"
-                                        + (wasCurrent ? "该接口当前正在使用，删除后回退默认内置源。" : ""),
+                                        + (wasCurrent ? "\n" + getString(R.string.source_remove_current_hint) : ""),
                                 new TvDialogs.ConfirmListener() {
                                     @Override
                                     public void onConfirm() {
                                         TvBoxApp.get().settings().removeCustomApi(target.id);
-                                        if (wasCurrent) {
-                                            TvBoxApp.get().movies().invalidateAll();
-                                            recreateActivity();
-                                        } else {
-                                            refresh();
-                                        }
+                                        onVodSourcesChanged();
                                     }
                                 });
                     }
                 });
+    }
+
+    private void onVodSourcesChanged() {
+        if (getActivity() instanceof MainActivity) ((MainActivity) getActivity()).onVodSourcesChanged();
+        if (getView() != null) refresh();
+        if (TvBoxApp.get().settings().currentApi() == null) toast(getString(R.string.source_none_enabled_hint));
     }
 
     // ===== AI =====
@@ -965,8 +979,9 @@ public class SettingsFragment extends Fragment {
         toast("正在测试 IPTV 地址…");
         TvBoxApp.get().live().load(true, new com.tvbox.android44.data.repository.LiveRepository.Callback() {
             @Override
-            public void onResult(Result<List<com.tvbox.android44.domain.model.LiveChannelGroup>> result) {
-                if (!isAdded() || getView() == null) {
+            public void onResult(Result<List<com.tvbox.android44.domain.model.LiveChannelGroup>> result,
+                                 boolean refreshing) {
+                if (refreshing || !isAdded() || getView() == null) {
                     return;
                 }
                 if (result.isSuccess() && result.data() != null) {
@@ -1077,6 +1092,7 @@ public class SettingsFragment extends Fragment {
                 return false;
             }
             s.addCustomApi(name, url);
+            onVodSourcesChanged();
             saved = true;
         }
         if (saved) {
