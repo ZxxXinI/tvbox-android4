@@ -1,15 +1,15 @@
 ﻿{
-  "versionCode": 13,
-  "versionName": "0.0.13",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.13/app-release.apk",
-  "apkSha256": "221f56240bef7dc61a299837fb73c7e8638ce16cb3857016907ccdccead0e407",
-  "apkSize": 3177325,
+  "versionCode": 14,
+  "versionName": "0.0.14",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.14/app-release.apk",
+  "apkSha256": "008b491275920bdfe37e2c437258f91d1ca61d03edc5ab5f9a87ab14c7458b99",
+  "apkSize": 3204014,
   "force": false,
   "changelog": [
-    "新增「使用默认影视源」开关；关闭后首页、搜索、测速及自动补线仅使用自定义源。",
-    "电视及横屏宽屏采用双栏搜索，新增字母数字键盘和光标编辑。",
-    "片名联想默认开启，点击候选直接搜索；扫码输入的菜单键提示随设置隐藏。",
-    "自定义电视直播 TXT 订阅每 6 小时在电视页检查更新，失败保留旧列表。"
+    "平台直播改为本机直连；电视默认频道清单优先 Flexus，失败时回退原地址。",
+    "电视搜索和 AI 推荐合并，优化遥控键盘、片名联想和分类设置。",
+    "新增按剧设置片头片尾，新增自定义影视源不再打断当前首页。",
+    "统一详情页与历史页按钮样式，修复更新完成后安装弹窗及手动保存入口。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.13/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.14/app-release.apk"
 }
