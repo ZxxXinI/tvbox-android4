@@ -439,7 +439,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             return;
         }
         if (!retryCurrentLine) {
-            lineIndex = linePreferences.preferredIndex(channelSource, channel);
+            lineIndex = linePreferences.preferredIndex(SettingsRepository.iptvLineHistoryKey(channelSource), channel);
         }
         failedLinesThisSession.clear();
         playCurrentLine();
@@ -638,7 +638,8 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         lastPlaybackPosition = position;
         if (now - stablePlaybackSince < STABLE_LINE_MS) return;
         LiveChannel channel = flatChannels.get(channelIndex);
-        linePreferences.recordStableLine(channelSource, channel, channel.lines.get(lineIndex).url);
+        linePreferences.recordStableLine(SettingsRepository.iptvLineHistoryKey(channelSource),
+                channel, channel.lines.get(lineIndex).url);
         savedCurrentLine = true;
     }
 

@@ -2,6 +2,7 @@ package com.tvbox.android44.data.repository;
 
 import androidx.core.util.AtomicFile;
 
+import com.tvbox.android44.BuildConfig;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.ErrorKind;
 import com.tvbox.android44.common.Result;
@@ -29,12 +30,13 @@ public class LiveRepository {
     }
 
     private static final long SESSION_CACHE_TTL_MS = 10 * 60 * 1000L;
+    private static final long DEFAULT_REQUEST_TIMEOUT_MS = 12_000L;
     private static final long CUSTOM_REFRESH_MS = 6 * 60 * 60 * 1000L;
     private static final long RETRY_MS = 10 * 60 * 1000L;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private final ExecutorService executor;
-    private final IptvClient client = new IptvClient();
+    private final IptvClient client;
     private final SettingsRepository settings;
     private final AtomicFile customFile;
     private final Clock clock;
@@ -72,19 +74,28 @@ public class LiveRepository {
     }
 
     LiveRepository(ExecutorService executor, SettingsRepository settings, File cacheFile, Clock clock) {
+        this(executor, settings, cacheFile, clock, new IptvClient());
+    }
+
+    LiveRepository(ExecutorService executor, SettingsRepository settings, File cacheFile, Clock clock, IptvClient client) {
         this.executor = executor;
         this.settings = settings;
         this.customFile = new AtomicFile(cacheFile);
         this.clock = clock;
+        this.client = client;
     }
 
     public CancelScope load(boolean forceRefresh, Callback callback) {
         final String url = settings.iptvUrl();
-        final boolean custom = settings.hasCustomIptvUrl();
+        final boolean custom = !BuildConfig.IPTV_SOURCE_URL.equals(url);
         final CancelScope scope = new CancelScope();
         executor.execute(() -> {
             synchronized (loadLock) {
-                if (!scope.isCancelled()) load(url, custom, forceRefresh, callback, scope);
+                if (!obsolete(url, scope)) {
+                    load(url, custom, forceRefresh, (result, refreshing) -> {
+                        if (!obsolete(url, scope)) callback.onResult(result, refreshing);
+                    }, scope);
+                }
             }
         });
         return scope;
@@ -116,26 +127,43 @@ public class LiveRepository {
             return;
         }
         if (custom && cached != null) deliver(callback, scope, new Result.Success<>(cached.groups, "iptv", true), true);
-        try {
-            String text = client.getText(url, scope);
-            List<LiveChannelGroup> groups = parseChannels(text);
-            if (scope.isCancelled() || !url.equals(settings.iptvUrl())) return;
-            if (groups.isEmpty()) {
-                failed(url, custom, callback, scope, ErrorKind.PARSE, null);
+        String fallback = BuildConfig.IPTV_FALLBACK_URL;
+        String[] candidates = custom || url.equals(fallback) ? new String[]{url} : new String[]{url, fallback};
+        ErrorKind kind = ErrorKind.PARSE;
+        Throwable error = null;
+        for (String candidate : candidates) {
+            if (obsolete(url, scope)) return;
+            try {
+                String text = custom ? client.getText(candidate, scope)
+                        : client.getText(candidate, scope, DEFAULT_REQUEST_TIMEOUT_MS);
+                List<LiveChannelGroup> groups = parseChannels(text);
+                if (obsolete(url, scope)) return;
+                if (groups.isEmpty()) {
+                    kind = ErrorKind.PARSE;
+                    error = null;
+                    continue;
+                }
+                // Primary and fallback are mirrors of one built-in feed, not separate subscriptions.
+                Cached fresh = new Cached(url, groups, clock.now());
+                if (custom) {
+                    retry = null;
+                    customCache = fresh;
+                    writeCustom(fresh, text);
+                } else {
+                    defaultCache = fresh;
+                }
+                deliver(callback, scope, new Result.Success<>(groups, "iptv", false), false);
                 return;
+            } catch (IOException | RuntimeException e) {
+                kind = ErrorKind.fromException(e);
+                error = e;
             }
-            Cached fresh = new Cached(url, groups, clock.now());
-            if (custom) {
-                retry = null;
-                customCache = fresh;
-                writeCustom(fresh, text);
-            } else {
-                defaultCache = fresh;
-            }
-            deliver(callback, scope, new Result.Success<>(groups, "iptv", false), false);
-        } catch (IOException | RuntimeException error) {
-            if (!scope.isCancelled()) failed(url, custom, callback, scope, ErrorKind.fromException(error), error);
         }
+        if (!obsolete(url, scope)) failed(url, custom, callback, scope, kind, error);
+    }
+
+    private boolean obsolete(String url, CancelScope scope) {
+        return scope.isCancelled() || !url.equals(settings.iptvUrl());
     }
 
     private void failed(String url, boolean custom, Callback callback, CancelScope scope, ErrorKind kind, Throwable error) {

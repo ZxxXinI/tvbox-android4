@@ -13,12 +13,15 @@
     <string name="nav_platform_live_shortcut">直播(5)</string>
     <string name="platform_live_title">平台直播</string>
     <string name="live_source_address">频道源</string>
-    <string name="platform_source_address">服务地址</string>
+    <string name="platform_device_direct">本机直连</string>
     <string name="live_address_hint">http:// 或 https:// 开头</string>
     <string name="live_address_invalid">请输入有效的 HTTP 或 HTTPS 地址</string>
     <string name="live_channels_empty">频道源没有可用频道。可更换频道源后重试。</string>
     <string name="live_channels_error">频道加载失败。请重试或检查频道源。</string>
-    <string name="platform_sites_error">平台列表加载失败（%1$s）。请重试或检查服务地址。</string>
+    <string name="platform_sites_error">无法加载内置平台列表，请重试。</string>
+    <string name="platform_direct_failure">本机取流：%1$s</string>
+    <string name="platform_direct_refresh">正在重新获取公开播放地址…</string>
+    <string name="platform_direct_failed">直播线路暂时不可用，请稍后重试。</string>
     <string name="platform_rooms_retry">加载更多失败，按确认重试</string>
     <string name="live_back_up">返回上一级</string>
     <string name="live_channels_button">频道</string>
@@ -181,7 +184,6 @@
     <string name="disabled">关</string>
     <string name="startup_update_label">启动时检查更新：%1$s</string>
     <string name="iptv_url_label">IPTV 地址：%1$s</string>
-    <string name="platform_url_label">平台直播服务：%1$s</string>
     <string name="checking_update">检查中…</string>
     <string name="downloading_update">下载中…</string>
     <string name="player_double_speed">2倍速播放中</string>

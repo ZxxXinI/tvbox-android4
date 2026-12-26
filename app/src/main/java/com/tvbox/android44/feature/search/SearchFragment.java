@@ -110,20 +110,25 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
         phoneSearchButton.setOnClickListener(view -> openPhoneSearch());
         refreshShortcutHints();
         TvUi.leadingIcon(input, R.drawable.tv_ic_search);
-        TvUi.leadingIcon(phoneSearchButton, R.drawable.tv_ic_qr);
-        TextView back = root.findViewById(R.id.search_back_home);
-        TvUi.leadingIcon(back, R.drawable.tv_ic_back);
-        back.setOnClickListener(view -> requireActivity().onBackPressed());
+        View back = root.findViewById(R.id.search_back_home);
+        if (back != null) back.setVisibility(View.GONE); // Shared workspace header owns Back.
         if (splitLayout) {
+            phoneSearchButton.setCompoundDrawables(null, TvUi.icon(requireContext(),
+                    R.drawable.tv_ic_qr, R.color.text_primary, 19), null, null);
             ((TvSearchField) input).setRemoteOnly(isRemoteOnlyDevice(getResources().getConfiguration()));
             tvKeyboard = new TvSearchKeyboard(root, root.findViewById(R.id.search_tv_keyboard), input, this::insertTvKey);
             root.findViewById(R.id.search_cursor_left).setOnClickListener(view -> moveTvCursor(false));
             root.findViewById(R.id.search_cursor_right).setOnClickListener(view -> moveTvCursor(true));
             root.findViewById(R.id.search_delete_character).setOnClickListener(view -> deleteTvCharacter());
             state.showEmpty(getString(R.string.search_tv_submit_hint));
+        } else {
+            TvUi.leadingIcon(phoneSearchButton, R.drawable.tv_ic_qr);
         }
 
-        int columns = splitLayout ? Math.max(2, columnsForScale() / 2) : columnsForScale();
+        int baseColumns = columnsForScale();
+        int columns = splitLayout ? Math.max(2, baseColumns / 2) : baseColumns;
+        if (splitLayout && baseColumns == AppConstants.GRID_COLUMNS_NORMAL
+                && getResources().getConfiguration().screenWidthDp >= 900) columns = 4;
         grid.setLayoutManager(new GridLayoutManager(getActivity(), columns));
         grid.addItemDecoration(new GridSpacingDecoration(
                 (int) (getResources().getDisplayMetrics().density * 10)));
@@ -167,7 +172,7 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
                 && config.screenWidthDp >= WIDE_SEARCH_MIN_WIDTH_DP);
     }
 
-    private static boolean isRemoteOnlyDevice(Configuration config) {
+    public static boolean isRemoteOnlyDevice(Configuration config) {
         return (config.uiMode & Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
                 || config.touchscreen == Configuration.TOUCHSCREEN_NOTOUCH;
     }
@@ -327,6 +332,7 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
             TextView chip = (TextView) inflater.inflate(R.layout.item_title_suggestion, suggestionItems, false);
             chip.setText(title);
             if (tvKeyboard != null) {
+                chip.setBackgroundResource(R.drawable.bg_tv_search_key);
                 chip.setMaxWidth(Integer.MAX_VALUE);
                 chip.setGravity(android.view.Gravity.LEFT | android.view.Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) chip.getLayoutParams();
@@ -375,6 +381,10 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
             return handleTvConfirm(event, focused);
         }
         if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+        if (focused == input && code == KeyEvent.KEYCODE_DPAD_UP) {
+            View tab = requireActivity().findViewById(R.id.search_tab_title);
+            if (tab != null && tab.requestFocus()) return true;
+        }
         if (tvKeyboard != null) return handleTvDirection(code, focused);
         if (suggestionSection.getVisibility() != View.VISIBLE) return false;
         if (focused == input && code == KeyEvent.KEYCODE_DPAD_DOWN) {
@@ -458,11 +468,12 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
 
     public void refreshShortcutHints() {
         if (phoneSearchButton == null) return;
+        boolean iconOnly = usesTvKeyboard(requireContext());
         if (TvBoxApp.get().settings().showShortcutHints()) {
-            TvUi.shortcut(phoneSearchButton, getText(R.string.search_phone_action),
+            TvUi.shortcut(phoneSearchButton, iconOnly ? "" : getText(R.string.search_phone_action),
                     getText(R.string.search_phone_menu_shortcut));
         } else {
-            phoneSearchButton.setText(R.string.search_phone_action);
+            phoneSearchButton.setText(iconOnly ? "" : getText(R.string.search_phone_action));
         }
     }
 

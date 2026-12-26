@@ -7,10 +7,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.tvbox.android44.R;
 
-/** Stable row/column navigation, independent of unequal widths in the action row. */
+/** Stable directional navigation across three letter rows and a separate number row. */
 final class TvSearchKeyboard {
     private static final String KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    private static final int COLUMNS = 6;
+    private static final int[] ROW_STARTS = {0, 9, 18, 26, KEYS.length()};
     private static final int[] ACTION_IDS = {R.id.search_phone, R.id.search_cursor_left,
             R.id.search_cursor_right, R.id.search_delete_character, R.id.search_button};
     private final View input;
@@ -25,16 +25,16 @@ final class TvSearchKeyboard {
         for (int i = 0; i < ACTION_IDS.length; i++) actions[i] = root.findViewById(ACTION_IDS[i]);
         LayoutInflater inflater = LayoutInflater.from(keyboard.getContext());
         int gap = Math.round(4 * keyboard.getResources().getDisplayMetrics().density);
-        for (int i = 0; i < keys.length; ) {
+        for (int r = 0; r + 1 < ROW_STARTS.length; r++) {
             LinearLayout row = new LinearLayout(keyboard.getContext());
             keyboard.addView(row, new LinearLayout.LayoutParams(-1, -2));
-            for (int col = 0; col < COLUMNS; col++, i++) {
+            for (int i = ROW_STARTS[r]; i < ROW_STARTS[r + 1]; i++) {
                 char character = KEYS.charAt(i);
                 TextView key = (TextView) inflater.inflate(R.layout.item_tv_search_key, row, false);
                 key.setText(String.valueOf(character));
                 key.setOnClickListener(v -> listener.insert(character));
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-                params.leftMargin = col == 0 ? 0 : gap;
+                params.leftMargin = i == ROW_STARTS[r] ? 0 : gap;
                 params.bottomMargin = gap;
                 row.addView(key, params);
                 keys[i] = key;
@@ -50,8 +50,7 @@ final class TvSearchKeyboard {
         int action = indexOf(actions, focused);
         if (action >= 0) {
             if (direction == KeyEvent.KEYCODE_DPAD_UP) return input.requestFocus();
-            if (direction == KeyEvent.KEYCODE_DPAD_DOWN) return keys[action == actions.length - 1
-                    ? COLUMNS - 1 : action].requestFocus();
+            if (direction == KeyEvent.KEYCODE_DPAD_DOWN) return keys[map(action, actions.length, ROW_STARTS[1])].requestFocus();
             if (direction == KeyEvent.KEYCODE_DPAD_LEFT) {
                 if (action > 0) actions[action - 1].requestFocus();
                 return true;
@@ -65,23 +64,33 @@ final class TvSearchKeyboard {
         }
         int key = indexOf(keys, focused);
         if (key < 0) return false;
-        int col = key % COLUMNS;
+        int row = 0;
+        while (key >= ROW_STARTS[row + 1]) row++;
+        int col = key - ROW_STARTS[row];
+        int count = ROW_STARTS[row + 1] - ROW_STARTS[row];
         switch (direction) {
             case KeyEvent.KEYCODE_DPAD_UP:
-                (key < COLUMNS ? actions[Math.min(col, actions.length - 1)] : keys[key - COLUMNS]).requestFocus();
+                if (row == 0) actions[map(col, count, actions.length)].requestFocus();
+                else keys[ROW_STARTS[row - 1] + map(col, count, ROW_STARTS[row] - ROW_STARTS[row - 1])].requestFocus();
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (key + COLUMNS < keys.length) keys[key + COLUMNS].requestFocus();
+                if (row + 2 < ROW_STARTS.length) {
+                    keys[ROW_STARTS[row + 1] + map(col, count, ROW_STARTS[row + 2] - ROW_STARTS[row + 1])].requestFocus();
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (col > 0) keys[key - 1].requestFocus();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (col + 1 < COLUMNS) keys[key + 1].requestFocus();
+                if (col + 1 < count) keys[key + 1].requestFocus();
                 else crossRight(focused, right);
                 return true;
             default: return false;
         }
+    }
+
+    private static int map(int column, int from, int to) {
+        return Math.min(to - 1, (int) ((column + 0.5f) * to / from));
     }
 
     private void crossRight(View focused, View right) {

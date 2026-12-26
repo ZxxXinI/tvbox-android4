@@ -47,6 +47,7 @@ import com.tvbox.android44.domain.model.WatchHistoryItem;
 import com.tvbox.android44.domain.playback.AutoSwitchPolicy;
 import com.tvbox.android44.domain.playback.BufferJudger;
 import com.tvbox.android44.domain.playback.PlaybackSelection;
+import com.tvbox.android44.domain.playback.OutroSkipPolicy;
 import com.tvbox.android44.feature.cache.VodCacheActivity;
 
 import java.util.ArrayList;
@@ -141,6 +142,9 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA);
     private PlayerOptionsDialog optionsDialog;
     private boolean introPending;
+    private boolean outroSkipIssued;
+    private int outroSeconds;
+    private int introSeconds;
     private ProgressBar buffering;
     private TextView hint;
     private View errorOverlay;
@@ -668,6 +672,10 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             return;
         }
         if (stopped) return;
+        outroSkipIssued = false;
+        TvBoxApp.get().settings().migrateIntroSkip(apiId, movieId, movie.name, skipYear());
+        introSeconds = skipSeconds(false);
+        outroSeconds = skipSeconds(true);
         WatchHistoryItem cacheMedia = buildHistoryItem();
         VodCache cache = TvBoxApp.get().vodCache();
         VodCache.Task cached = cache.find(cacheMedia);
@@ -928,7 +936,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private void applyIntroOnce() {
         if (!introPending) return;
         introPending = false;
-        long skipTo = TvBoxApp.get().settings().introSeconds(apiId, movieId) * 1000L;
+        long skipTo = introSeconds * 1000L;
         if (skipTo > 0 && player.isCurrentWindowSeekable()
                 && player.getDuration() > skipTo && player.getCurrentPosition() < skipTo) {
             judger.onSeekPerformed();
@@ -993,8 +1001,39 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     }
 
     private void updateIntroLabel() {
-        int seconds = TvBoxApp.get().settings().introSeconds(apiId, movieId);
+        int seconds = skipSeconds(false);
         controller.setIntroLabel(getString(R.string.tv_player_intro, PlayerOptionsDialog.introLabel(this, seconds)));
+    }
+
+    private String skipYear() {
+        if (movie == null) return "";
+        String year = SettingsRepository.normalizeSkipYear(movie.year);
+        if (year.isEmpty() && resumeHistory != null
+                && SettingsRepository.normalizeSkipTitle(movie.name)
+                .equals(SettingsRepository.normalizeSkipTitle(resumeHistory.movieName))) {
+            return SettingsRepository.normalizeSkipYear(resumeHistory.movieYear);
+        }
+        return year;
+    }
+
+    private int skipSeconds(boolean outro) {
+        return TvBoxApp.get().settings().playbackSkipSeconds(outro, apiId, movieId,
+                movie == null ? null : movie.name, skipYear());
+    }
+
+    private PlayerOptionsDialog.Option skipOption(PlayerOptionsDialog dialog, boolean outro, int row) {
+        int current = skipSeconds(outro);
+        return new PlayerOptionsDialog.Option(getText(outro ? R.string.player_outro : R.string.player_intro),
+                PlayerOptionsDialog.introLabel(this, current),
+                () -> dialog.editSkip(outro, current, seconds -> {
+                    TvBoxApp.get().settings().setPlaybackSkipSeconds(outro, apiId, movieId, movie.name, skipYear(), seconds);
+                    if (outro) outroSeconds = skipSeconds(true);
+                    else {
+                        introSeconds = skipSeconds(false);
+                        updateIntroLabel();
+                    }
+                    showPlaybackOptions(dialog, row);
+                }, () -> showPlaybackOptions(dialog, row)));
     }
 
     private void showPlaybackOptions(PlayerOptionsDialog dialog, int selected) {
@@ -1002,13 +1041,8 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         List<PlayerOptionsDialog.Option> rows = new ArrayList<>();
         rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_picture),
                 getText(PICTURE_LABELS[settings.pictureMode()]), () -> showPictureOptions(dialog)));
-        rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_intro),
-                PlayerOptionsDialog.introLabel(this, settings.introSeconds(apiId, movieId)),
-                () -> dialog.editIntro(settings.introSeconds(apiId, movieId), seconds -> {
-                    settings.setIntroSeconds(apiId, movieId, seconds);
-                    updateIntroLabel();
-                    showPlaybackOptions(dialog, 1);
-                }, () -> showPlaybackOptions(dialog, 1))));
+        rows.add(skipOption(dialog, false, 1));
+        rows.add(skipOption(dialog, true, 2));
         rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_episodes),
                 currentEpisode.title, () -> showEpisodeOptions(dialog)));
         rows.add(new PlayerOptionsDialog.Option(getText(R.string.player_lines),
@@ -1030,7 +1064,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             }
             if (task == null) {
                 cache.enqueue(java.util.Collections.singletonList(media));
-                showPlaybackOptions(dialog, 6);
+                showPlaybackOptions(dialog, 7);
                 showHint(getString(R.string.cache_added));
             } else {
                 dialog.dismiss();
@@ -1057,11 +1091,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                     if (player != null) resumePosition = Math.max(0, player.getCurrentPosition());
                     startPlayback(playing);
                 }
-                showPlaybackOptions(dialog, 4);
+                showPlaybackOptions(dialog, 5);
             }));
         }
         dialog.showPage(getText(R.string.settings_decoder_mode), rows, current.ordinal(),
-                () -> showPlaybackOptions(dialog, 4));
+                () -> showPlaybackOptions(dialog, 5));
     }
 
     private String speedLabel(int index) {
@@ -1075,11 +1109,11 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
             rows.add(new PlayerOptionsDialog.Option(speedLabel(i), currentOption(speedIndex == i), () -> {
                 speedIndex = choice;
                 applySpeed();
-                showPlaybackOptions(dialog, 5);
+                showPlaybackOptions(dialog, 6);
             }));
         }
         dialog.showPage(getText(R.string.cache_playback_speed), rows, speedIndex,
-                () -> showPlaybackOptions(dialog, 5));
+                () -> showPlaybackOptions(dialog, 6));
     }
 
     private void showPictureOptions(PlayerOptionsDialog dialog) {
@@ -1108,7 +1142,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                         if (shownSource == currentSource && index != episodeIndex) switchEpisode(index);
                     }));
         }
-        dialog.showPage(getText(R.string.player_episodes), rows, episodeIndex, () -> showPlaybackOptions(dialog, 2));
+        dialog.showPage(getText(R.string.player_episodes), rows, episodeIndex, () -> showPlaybackOptions(dialog, 3));
     }
 
     private void showLineOptions(PlayerOptionsDialog dialog) {
@@ -1126,7 +1160,7 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
                 }
             }));
         }
-        dialog.showPage(getText(R.string.player_lines), rows, selected, () -> showPlaybackOptions(dialog, 3));
+        dialog.showPage(getText(R.string.player_lines), rows, selected, () -> showPlaybackOptions(dialog, 4));
     }
 
     private CharSequence currentOption(boolean selected) {
@@ -1374,6 +1408,16 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
         if (player != null) {
             long position = player.getCurrentPosition();
             long duration = player.getDuration();
+            if (!stopped && !outroSkipIssued && outroSeconds > 0 && player.isPlaying()
+                    && player.isCurrentMediaItemSeekable() && !player.isCurrentMediaItemLive()
+                    && !player.isCurrentMediaItemDynamic() && !controller.isScrubbing()
+                    && seekTargetFromDrag < 0 && OutroSkipPolicy.reached(position, duration, outroSeconds, introSeconds)) {
+                outroSkipIssued = true;
+                judger.onSeekPerformed();
+                showHint(getString(R.string.player_outro_skipped));
+                player.seekTo(duration); // Reuse STATE_ENDED for history and natural next-episode behavior.
+                return;
+            }
             if (player.isPlaying() && player.isCurrentMediaItemSeekable() && !controller.isScrubbing()
                     && seekTargetFromDrag < 0 && mediaSources != null) {
                 long skipTo = mediaSources.adSkipTarget(position, duration, playbackTime());

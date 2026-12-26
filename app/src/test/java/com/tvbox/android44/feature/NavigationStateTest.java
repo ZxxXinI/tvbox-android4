@@ -799,6 +799,7 @@ public class NavigationStateTest {
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_shortcut_hints);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_outro_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_wait);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_vod_ad_skip);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_decoder_mode);
@@ -826,24 +827,27 @@ public class NavigationStateTest {
     }
 
     @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
-    public void wideSettingsMovesWithinColumnsAndOnlyCrossesWithHorizontalKeys() {
+    public void wideSettingsChangesCategoryAndFocusesOnlyItsRows() {
         MainActivity activity = controller.get();
         activity.selectTab(MainActivity.Tab.SETTINGS, true);
         activity.getSupportFragmentManager().executePendingTransactions();
-        android.widget.LinearLayout columns = activity.findViewById(R.id.settings_columns);
-        assertEquals(android.widget.LinearLayout.HORIZONTAL, columns.getOrientation());
-        columns.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        columns.layout(0, 0, 900, columns.getMeasuredHeight());
-        assertTrue(activity.findViewById(R.id.settings_font).requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
-        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_font);
+        assertTrue(activity.findViewById(R.id.settings_category_appearance).requestFocus());
+        assertTrue(activity.findViewById(R.id.settings_font).isShown());
+        assertFalse(activity.findViewById(R.id.settings_api).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_playback);
+        assertTrue(activity.findViewById(R.id.settings_outro_skip).isShown());
+        assertFalse(activity.findViewById(R.id.settings_font).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_video);
         direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_api);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_default_apis);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_video);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_default_apis);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_manage);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_api_qr);
-        assertTrue(activity.findViewById(R.id.settings_stats_clear).requestFocus());
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_stats_clear);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_video);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_category_ai);
+        assertFalse(activity.findViewById(R.id.settings_api_qr).isShown());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_ai_provider);
     }
 
     private void direction(int code, int target) {
@@ -938,7 +942,7 @@ public class NavigationStateTest {
         StringBuilder keys = new StringBuilder();
         for (int row = 0; row < keyboard.getChildCount(); row++) {
             android.widget.LinearLayout line = (android.widget.LinearLayout) keyboard.getChildAt(row);
-            assertEquals(6, line.getChildCount());
+            assertEquals(new int[]{9, 9, 8, 10}[row], line.getChildCount());
             for (int col = 0; col < line.getChildCount(); col++) {
                 keys.append(((android.widget.TextView) line.getChildAt(col)).getText());
             }
@@ -951,6 +955,9 @@ public class NavigationStateTest {
         assertEquals(R.id.search_cursor_right, actions.getChildAt(2).getId());
         assertEquals(R.id.search_delete_character, actions.getChildAt(3).getId());
         assertEquals(R.id.search_button, actions.getChildAt(4).getId());
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            assertEquals(1f, ((android.widget.LinearLayout.LayoutParams) actions.getChildAt(i).getLayoutParams()).weight, 0f);
+        }
 
         EditText input = root.findViewById(R.id.search_input);
         assertNull(input.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
@@ -962,11 +969,11 @@ public class NavigationStateTest {
         searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
         assertEquals(1, input.getSelectionStart());
         View firstRow = keyboard.getChildAt(0);
-        View insertB = ((android.view.ViewGroup) firstRow).getChildAt(1);
+        View insertC = ((android.view.ViewGroup) firstRow).getChildAt(2);
         searchKey(activity, KeyEvent.KEYCODE_DPAD_DOWN);
-        assertTrue(insertB.hasFocus());
+        assertTrue(insertC.hasFocus());
         searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
-        assertEquals("ABZ", input.getText().toString());
+        assertEquals("ACZ", input.getText().toString());
         assertEquals(2, input.getSelectionStart());
         assertTrue(root.findViewById(R.id.search_delete_character).requestFocus());
         searchKey(activity, KeyEvent.KEYCODE_DPAD_CENTER);
@@ -1002,6 +1009,29 @@ public class NavigationStateTest {
         activity.selectTab(MainActivity.Tab.HOME, true);
         activity.getSupportFragmentManager().executePendingTransactions();
         assertEquals(View.VISIBLE, activity.findViewById(R.id.nav_search).getVisibility());
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land-television")
+    public void searchShortcutsShareTheHeaderAndKeepTitleState() {
+        MainActivity activity = showSearchPage();
+        View header = activity.findViewById(R.id.search_workspace_header);
+        EditText input = activity.findViewById(R.id.search_input);
+        input.setText("XJ");
+        assertTrue(input.requestFocus());
+        direction(KeyEvent.KEYCODE_DPAD_UP, R.id.search_tab_title);
+        assertTrue(activity.findViewById(R.id.search_tab_title).isSelected());
+        assertTrue(input.requestFocus());
+        searchKey(activity, KeyEvent.KEYCODE_3);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(header.isShown());
+        assertTrue(activity.findViewById(R.id.search_tab_ai).isSelected());
+        assertTrue(activity.findViewById(R.id.recommend_input).isShown()
+                || activity.findViewById(R.id.recommend_setup).isShown());
+        searchKey(activity, KeyEvent.KEYCODE_2);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertSame(header, activity.findViewById(R.id.search_workspace_header));
+        assertTrue(activity.findViewById(R.id.search_tab_title).isSelected());
+        assertEquals("XJ", input.getText().toString());
     }
 
     @Test @Config(sdk = {16, 28})

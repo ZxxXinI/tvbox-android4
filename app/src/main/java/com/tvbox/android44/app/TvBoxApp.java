@@ -92,7 +92,7 @@ public class TvBoxApp extends Application {
         supplement = new DetailSupplement(executors.network(), movies, settings);
         douban = new DoubanRepository(executors.network(), this);
         live = new LiveRepository(executors.network(), settings, new java.io.File(getFilesDir(), "iptv-custom-list"));
-        platformLive = new PlatformLiveRepository(executors.network(), settings);
+        platformLive = new PlatformLiveRepository(executors.network(), this);
         recommend = new RecommendRepository(executors.network(), settings);
         updates = new UpdateRepository(executors.network(), this);
         updateDownload = new UpdateDownload(this, updates);

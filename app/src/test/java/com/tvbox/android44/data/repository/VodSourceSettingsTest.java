@@ -62,4 +62,39 @@ public class VodSourceSettingsTest {
         assertEquals(selected.id, settings.currentApi().id);
         assertEquals(2, settings.customApis().size());
     }
+
+    @Test public void addingASourcePreservesTheExistingSelectionUntilExplicitlyChanged() {
+        SettingsRepository settings = new SettingsRepository(RuntimeEnvironment.getApplication());
+        String original = settings.currentApi().id;
+        ApiLine first = settings.addCustomApi("First", "https://first.example/api");
+        assertEquals(original, settings.currentApi().id);
+        settings.setCurrentApi(first.id);
+        settings.setUseDefaultApis(false);
+        ApiLine second = settings.addCustomApi("Second", "https://second.example/api");
+        assertEquals(first.id, settings.currentApi().id);
+        settings.setCurrentApi(second.id);
+        assertEquals(second.id, settings.currentApi().id);
+    }
+
+    @Test public void episodeSkipsShareByTitleAndYearAndKeepFallbacksSeparate() {
+        SettingsRepository settings = new SettingsRepository(RuntimeEnvironment.getApplication());
+        settings.setDefaultIntroSeconds(15);
+        settings.setDefaultOutroSeconds(40);
+        settings.setIntroSeconds("a", "1", 23);
+        assertEquals(23, settings.playbackSkipSeconds(false, "a", "1", "Movie", "2024"));
+        settings.migrateIntroSkip("a", "1", "Movie", "2024-01-01");
+        assertEquals(23, settings.playbackSkipSeconds(false, "b", "2", "ＭＯＶＩＥ", "2024"));
+        settings.setPlaybackSkipSeconds(false, "a", "1", "Movie", "2024", 0);
+        settings.setPlaybackSkipSeconds(true, "a", "1", "Movie", "2024", 65);
+        assertEquals(0, settings.playbackSkipSeconds(false, "b", "2", " movie ", "2024"));
+        assertEquals(65, settings.playbackSkipSeconds(true, "b", "2", "Movie", "2024"));
+        assertEquals(40, settings.playbackSkipSeconds(true, "b", "2", "Movie", "2025"));
+        settings.setPlaybackSkipSeconds(true, "c", "3", "Movie", "", 100);
+        assertEquals(100, settings.playbackSkipSeconds(true, "c", "3", "Movie", null));
+        assertEquals(40, settings.playbackSkipSeconds(true, "b", "2", "Movie", null));
+        settings.setPlaybackSkipSeconds(false, "b", "2", "Movie", "2024", -1);
+        settings.setDefaultIntroSeconds(35);
+        settings.migrateIntroSkip("a", "1", "Movie", "2024");
+        assertEquals(35, settings.playbackSkipSeconds(false, "a", "1", "Movie", "2024"));
+    }
 }

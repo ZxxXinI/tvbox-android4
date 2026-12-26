@@ -940,3 +940,37 @@
 - `StartupUpdateFlowTest.java`、`UpdateRepositoryTest.java` 补充弹窗去重、后台返回、校验失败、系统安装器匹配及保存回退。Android API 16、19 和 28 共 53 项 OTA 定向回归通过。
 - Release 构建及 Lint 通过（0 错误、72 警告）。本地测试 APK 仍为 v0.0.13/code13、minSdk16，原发行证书及 v1 签名通过校验，SHA-256 `452b62efb00c78b4f9f26849a9f42dff26caecd7be98ae829310ba531a0594ee`。
 - 详见 [OTA 安装器与保存安装包回退](docs/23-OTA安装器与保存安装包回退.md)。本轮不修改已发布 OTA、不覆盖 ADB 上的应用。
+
+### 2026-12-26 14:08 电视端搜索、分类设置与按剧片头片尾
+
+- `MainActivity.java`、`SearchFragment.java`、`TvSearchKeyboard.java` 与搜索布局合并片名搜索和 AI 推荐入口，保留数字 2 / 3，按参考图调整电视输入区、文字联想和结果卡片。
+- `SettingsFragment.java`、`SettingsTvWorkspace.java` 与设置布局新增电视分类栏和遥控器跨栏焦点，保留 AI 与影视接口扫码；添加有可用首页源时仅通知搜索刷新来源，管理自定义源时可显式设为首页源。
+- `SettingsRepository.java`、`PlayerActivity.java`、`PlayerOptionsDialog.java` 与 `OutroSkipPolicy.java` 增加片尾跳过，支持片名与年份共享单剧设置、现有片头迁移及恢复全局；避免短片的片头片尾重叠时整段被跳过。
+- `DetailActivity.java` 与详情、历史布局统一操作按钮，不重复改写已有详情连续滚动。手机模式、手机专属入口和影院主题不在本次范围。
+- 198 项定向测试通过，包含 API 16/28 的设置分类、搜索键盘、数字键直达、片尾阈值、跨源共享、旧片头迁移、详情选集和 OTA 跳转等；既有播放器测试改用菜单名称定位线路，避免依赖行号。
+- Release 构建与 Lint 通过（0 错误、76 警告）。原发行证书及 API 16 所需的 v1 签名已校验，测试 APK 保持 v0.0.13/code13、minSdk16，SHA-256 `d9f171dca465a2f4d1519ba854bceaf2f9ba29840e8575245de3f6da7b3efc22`。未在实体电视或投影上验收，本轮未提交、推送、发布或修改线上 OTA。
+- 详细交互及验证边界见 [电视设置与搜索工作区](docs/45-电视设置与搜索工作区.md)。
+
+### 2026-12-26 17:24 平台直播改为设备直连
+
+- 参考主工程的端侧直连说明，新增 `DeviceLiveHttp.java`、`DeviceLiveDirectory.java`、`DeviceLiveJson.java`、`DeviceLiveResolver.java` 和 `DeviceLivePublicPlayer.java`。设备读取五站公开目录及候选，不再读取旧平台服务地址，不生成签名或导出 Cookie。
+- `PlatformLiveRepository.java` 和 `PlatformLiveActivity.java` 接入有界目录缓存、按需取流、请求取消及候选耗尽后一次重取。沿用原播放器、遥控器、房间搜索和收藏；未改电视 IPTV。
+- 从 `app/build.gradle`、设置与界面移除旧直播服务地址入口和客户端；用公开数据样例替代旧 `/v1/live` 服务测试。详细规则见 [平台直播本机直连](docs/46-平台直播本机直连.md)。
+- 51 项定向回归通过；五站公开目录从本机访问返回 HTTP 200，API 16 隔离模拟器均能展示真实房间列表。真实流的首帧、声音、持续播放、较新 WebView 的虎牙/斗鱼辅助分支与实体电视待验证。
+- 最终原签名 Release 在同一隔离模拟器覆盖安装、冷启动和打开直连目录成功。Release Lint 0 错误、76 警告；测试包 `v0.0.13/code13`，最低 API 16，SHA-256 `f0da647aecb8b694938cf0d869a662069d787443596a2b9e8b1aa43f9d5f713a`。未提交、推送、发布或改线上 OTA。
+
+### 2026-12-26 17:46 默认电视清单改用 Flexus
+
+- `app/build.gradle` 与 `network_security_config.xml` 配置 Flexus 主清单及原 Azure 备用地址。首次 Release Lint 发现新增域名缺少 `includeSubdomains` 属性，已显式设为 `false`，只声明该主机。
+- `LiveRepository.java`、`IptvClient.java` 在默认清单请求失败或没有可解析频道时依次回退；每个地址最多 12 秒，清单不合并。自定义订阅的请求、缓存和 6 小时刷新规则不变。
+- `SettingsRepository.java`、`LiveTvActivity.java` 将旧默认地址归入同一默认订阅，继续沿用该订阅的频道线路记忆；保留其他自定义地址。没有修改平台直播、首页影视源或线上 OTA。
+- `LiveRepositoryTest.java` 覆盖主清单成功、失败或为空回退、两个地址都失败、手动刷新重新优先主地址、自定义订阅隔离和旧默认配置迁移。API 16/28 共 37 项定向回归通过。本机完整请求 Flexus、Azure 清单均返回 HTTP 200，分别为 288999、288996 字节；未逐台验证频道实播。
+- Release 构建及 Lint 通过（0 错误、76 警告）。测试 APK 为 `v0.0.13/code13`、最低 API 16，原发行证书及 v1 签名已校验，SHA-256 `5e39074740e9c698420c0268b93da8e95446bbe2c26a74779c5f0bf6b935e30e`。
+- `README.md` 与 [电视直播与平台直播规则](docs/08-直播与平台直播规则.md) 同步默认清单与回退规则。本轮不提交、不推送、不发布。
+
+### 2026-12-26 18:06 准备 v0.0.14 发布
+
+- `app/build.gradle` 将版本号和版本码分别提升为 `0.0.14` 和 `14`，保留 Android 4.1（API 16）和原发行签名配置。
+- `README.md`、`CHANGELOG.md` 与 [当前版本基线](docs/13-当前版本基线与验收清单.md) 同步发布简介及电视端变化。手机竖屏改版不在本轮范围。
+- 新版定向回归 285 项通过，发布脚本 19 项通过。未重跑全量测试；不将模拟测试视为各房间实播或设备 OTA 安装验收。
+- Release 构建与 Lint 通过（0 错误、76 警告）。与公开 v0.0.13 APK 对比确认签名证书一致，v1 签名有效。已生成五项材料；v0.0.14 APK 共 3,204,014 字节，SHA-256 `008b491275920bdfe37e2c437258f91d1ca61d03edc5ab5f9a87ab14c7458b99`。发布材料的 OTA 下载主地址使用 `gh-proxy.org`，备用为 Gitee。

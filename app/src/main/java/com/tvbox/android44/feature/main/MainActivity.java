@@ -91,13 +91,18 @@ public class MainActivity extends BaseActivity {
 
         bindNav(R.id.nav_history, Tab.HISTORY);
         bindNav(R.id.nav_search, Tab.SEARCH);
-        bindNav(R.id.nav_recommend, Tab.RECOMMEND);
+        bindNav(R.id.search_tab_title, Tab.SEARCH);
+        bindNav(R.id.search_tab_ai, Tab.RECOMMEND);
         bindNav(R.id.nav_live_tv, Tab.LIVE_TV);
         bindNav(R.id.nav_platform_live, Tab.PLATFORM_LIVE);
         bindNav(R.id.nav_settings, Tab.SETTINGS);
         refreshShortcutHints();
         TextView logo = findViewById(R.id.nav_logo);
         logo.setCompoundDrawables(TvUi.icon(this, R.drawable.tv_ic_play, R.color.chip_selected_text, 24), null, null, null);
+        TextView searchBack = findViewById(R.id.search_workspace_back);
+        TvUi.leadingIcon(searchBack, R.drawable.tv_ic_back);
+        searchBack.setOnClickListener(view -> selectTab(Tab.HOME, true));
+        TvUi.leadingIcon(findViewById(R.id.search_workspace_title), R.drawable.tv_ic_play);
         getWindow().getDecorView().getViewTreeObserver().addOnGlobalFocusChangeListener(
                 new android.view.ViewTreeObserver.OnGlobalFocusChangeListener() {
                     public void onGlobalFocusChanged(View oldFocus, View newFocus) {
@@ -225,7 +230,7 @@ public class MainActivity extends BaseActivity {
         if (TvBoxApp.get().updateDownload().isActive() || TvBoxApp.get().updateDownload().apk() != null) return;
         startupPrompt = TvDialogs.confirm(this, getString(R.string.update_available_title),
                 getString(R.string.startup_update_message, update.versionName), () -> {
-                    selectTab(Tab.SETTINGS, false);
+                    selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
                     getSupportFragmentManager().executePendingTransactions();
                     Fragment page = fragments.get(Tab.SETTINGS);
                     if (page instanceof SettingsFragment) ((SettingsFragment) page).offerStartupUpdate(update);
@@ -273,6 +278,10 @@ public class MainActivity extends BaseActivity {
     public void onVodSourcesChanged() {
         Fragment home = fragments.get(Tab.HOME);
         if (home instanceof HomeFragment) ((HomeFragment) home).onPreferredSourceSelected();
+        onVodSourceAdded();
+    }
+
+    public void onVodSourceAdded() {
         Fragment search = fragments.get(Tab.SEARCH);
         if (search instanceof SearchFragment) ((SearchFragment) search).onVodSourcesChanged();
     }
@@ -361,6 +370,9 @@ public class MainActivity extends BaseActivity {
             public void run() {
                 if (current != selected || shown.getView() == null) return;
                 Bundle bookmark = focusStates.get(selected);
+                if (shown instanceof SettingsFragment && focusId != View.NO_ID) {
+                    ((SettingsFragment) shown).revealRow(focusId);
+                }
                 View target = focusId == View.NO_ID ? null : shown.getView().findViewById(focusId);
                 if (target != null) {
                     target.requestFocus();
@@ -368,7 +380,7 @@ public class MainActivity extends BaseActivity {
                     ((PageFocusState.Owner) shown).restorePageFocus(bookmark);
                 } else if (!PageFocusState.restore(shown.getView(), bookmark) && fromUser) {
                     View first = selected == Tab.SEARCH ? shown.getView().findViewById(R.id.search_input)
-                            : selected == Tab.SETTINGS ? shown.getView().findViewById(R.id.settings_api)
+                            : selected == Tab.SETTINGS ? shown.getView().findViewById(((SettingsFragment) shown).entryFocusId())
                             : FocusUtils.firstFocusable(shown.getView());
                     if (first != null) first.requestFocus();
                 }
@@ -397,7 +409,7 @@ public class MainActivity extends BaseActivity {
     }
 
     private void decorateNav(int id, int label, int icon, String shortcut) {
-        TextView button = navigation.findViewById(id);
+        TextView button = findViewById(id);
         if (TvBoxApp.get().settings().showShortcutHints()) {
             TvUi.shortcut(button, getText(label), shortcut);
         } else {
@@ -409,7 +421,8 @@ public class MainActivity extends BaseActivity {
     public void refreshShortcutHints() {
         decorateNav(R.id.nav_history, R.string.nav_history, R.drawable.tv_ic_history, "1");
         decorateNav(R.id.nav_search, R.string.nav_search, R.drawable.tv_ic_search, "2");
-        decorateNav(R.id.nav_recommend, R.string.nav_recommend, R.drawable.tv_ic_recommend, "3");
+        decorateNav(R.id.search_tab_title, R.string.search_title_tab, R.drawable.tv_ic_search, "2");
+        decorateNav(R.id.search_tab_ai, R.string.ai_recommend, R.drawable.tv_ic_recommend, "3");
         decorateNav(R.id.nav_live_tv, R.string.nav_live_tv, R.drawable.tv_ic_tv, "4");
         decorateNav(R.id.nav_platform_live, R.string.nav_platform_live, R.drawable.tv_ic_play, "5");
         decorateNav(R.id.nav_settings, R.string.nav_settings, R.drawable.tv_ic_settings, "6");
@@ -440,13 +453,14 @@ public class MainActivity extends BaseActivity {
     }
 
     private void updateNavHighlight(Tab tab) {
-        // The split search page already has its own submit action; hide the redundant top tab.
+        boolean search = tab == Tab.SEARCH || tab == Tab.RECOMMEND;
+        navigation.setVisibility(search ? View.GONE : View.VISIBLE);
         navigation.findViewById(R.id.nav_search).setVisibility(
-                tab == Tab.SEARCH && SearchFragment.usesTvKeyboard(this) ? View.GONE : View.VISIBLE);
-        int[] ids = {R.id.nav_history, R.id.nav_search, R.id.nav_recommend,
-                R.id.nav_settings};
+                search && SearchFragment.usesTvKeyboard(this) ? View.GONE : View.VISIBLE);
+        findViewById(R.id.search_workspace_header).setVisibility(search ? View.VISIBLE : View.GONE);
+        int[] ids = {R.id.nav_history, R.id.nav_search, R.id.search_tab_title, R.id.search_tab_ai, R.id.nav_settings};
         for (int id : ids) {
-            TextView tv = navigation.findViewById(id);
+            TextView tv = findViewById(id);
             boolean selected = tv.getTag() == tab;
             tv.setSelected(selected);
             tv.setTextColor(selected ? getResources().getColor(R.color.accent)
@@ -495,7 +509,9 @@ public class MainActivity extends BaseActivity {
         if (shortcut != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 handledShortcuts.delete(keyCode);
-                if (focused == null || !focused.onCheckIsTextEditor()) {
+                boolean remoteSearchShortcut = (shortcut == Tab.SEARCH || shortcut == Tab.RECOMMEND)
+                        && SearchFragment.isRemoteOnlyDevice(getResources().getConfiguration());
+                if (focused == null || !focused.onCheckIsTextEditor() || remoteSearchShortcut) {
                     handledShortcuts.put(keyCode, true);
                     selectTab(shortcut, true);
                     return true;
@@ -506,6 +522,20 @@ public class MainActivity extends BaseActivity {
             }
         }
         Fragment shown = fragments.get(current);
+        if (event.getAction() == KeyEvent.ACTION_DOWN && focused != null
+                && (current == Tab.SEARCH || current == Tab.RECOMMEND)) {
+            int id = focused.getId();
+            if (id == R.id.search_workspace_back && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                return findViewById(current == Tab.SEARCH ? R.id.search_tab_title : R.id.search_tab_ai).requestFocus();
+            }
+            if ((id == R.id.search_tab_title || id == R.id.search_tab_ai) && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                View page = shown == null ? null : shown.getView();
+                if (page != null) {
+                    View target = current == Tab.SEARCH ? page.findViewById(R.id.search_input) : FocusUtils.firstFocusable(page);
+                    if (target != null) return target.requestFocus();
+                }
+            }
+        }
         if (shown instanceof HomeFragment && ((HomeFragment) shown).handleDirectionKey(event, focused)) {
             return true;
         }

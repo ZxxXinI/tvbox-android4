@@ -69,7 +69,6 @@ public class SettingsRepository {
     public static final int MAX_INTRO_SKIP_SECONDS = 600;
     private static final String KEY_CHECK_UPDATE = "check_update_on_start";
     private static final String KEY_IPTV_URL = "iptv_url";
-    private static final String KEY_PLATFORM_URL = "platform_live_url";
 
     private final SharedPreferences prefs;
     private final VideoSourceCatalogRepository catalog;
@@ -270,6 +269,69 @@ public class SettingsRepository {
         return Math.max(0, Math.min(MAX_INTRO_SKIP_SECONDS, seconds));
     }
 
+    public int defaultOutroSeconds() {
+        return boundedIntroSeconds(prefs.getInt("outro_default_seconds", 0));
+    }
+
+    public void setDefaultOutroSeconds(int seconds) {
+        prefs.edit().putInt("outro_default_seconds", boundedIntroSeconds(seconds)).apply();
+    }
+
+    public int playbackSkipSeconds(boolean outro, String apiId, String movieId, String title, String year) {
+        String shared = sharedSkipKey(outro, title, year);
+        if (shared != null && prefs.contains(shared)) {
+            int value = prefs.getInt(shared, -1);
+            return value < 0 ? (outro ? defaultOutroSeconds() : defaultIntroSeconds()) : boundedIntroSeconds(value);
+        }
+        if (!outro) return introSeconds(apiId, movieId); // Keep existing per-source settings.
+        return apiId == null || movieId == null ? defaultOutroSeconds()
+                : boundedIntroSeconds(prefs.getInt("outro:" + introOverrideKey(apiId, movieId), defaultOutroSeconds()));
+    }
+
+    public void setPlaybackSkipSeconds(boolean outro, String apiId, String movieId, String title, String year, int seconds) {
+        SharedPreferences.Editor edit = prefs.edit();
+        int bounded = seconds < 0 ? -1 : boundedIntroSeconds(seconds);
+        String shared = sharedSkipKey(outro, title, year);
+        if (shared != null) edit.putInt(shared, bounded);
+        if (apiId != null && movieId != null) {
+            String local = (outro ? "outro:" : "") + introOverrideKey(apiId, movieId);
+            if (bounded < 0) edit.remove(local);
+            else edit.putInt(local, bounded);
+        }
+        edit.apply();
+    }
+
+    public synchronized void migrateIntroSkip(String apiId, String movieId, String title, String year) {
+        if (apiId == null || movieId == null) return;
+        String shared = sharedSkipKey(false, title, year);
+        String legacy = introOverrideKey(apiId, movieId);
+        if (shared != null && !prefs.contains(shared) && prefs.contains(legacy)) {
+            prefs.edit().putInt(shared, boundedIntroSeconds(prefs.getInt(legacy, 0))).apply();
+        }
+    }
+
+    private static final java.util.regex.Pattern RELEASE_YEAR = java.util.regex.Pattern.compile("^(\\d{4})(?!\\d)");
+
+    public static String normalizeSkipTitle(String title) {
+        return title == null ? "" : java.text.Normalizer.normalize(title, java.text.Normalizer.Form.NFKC)
+                .trim().replaceAll("[\\s\\p{Z}]+", " ").toLowerCase(java.util.Locale.ROOT);
+    }
+
+    public static String normalizeSkipYear(String year) {
+        if (year == null) return "";
+        java.util.regex.Matcher match = RELEASE_YEAR.matcher(year.trim());
+        if (!match.find()) return "";
+        int value = Integer.parseInt(match.group(1));
+        return value >= 1800 && value <= 2199 ? match.group(1) : "";
+    }
+
+    private static String sharedSkipKey(boolean outro, String title, String year) {
+        String release = normalizeSkipYear(year);
+        String name = normalizeSkipTitle(title);
+        if (release.isEmpty() || name.isEmpty()) return null;
+        return "title_skip:" + (outro ? "outro:" : "intro:") + release + ":" + name;
+    }
+
     // ===== AI =====
 
     public synchronized String aiProviderId() {
@@ -445,23 +507,29 @@ public class SettingsRepository {
     // ===== 扩展地址 =====
 
     public String iptvUrl() {
-        return prefs.getString(KEY_IPTV_URL, BuildConfig.IPTV_SOURCE_URL);
+        String saved = prefs.getString(KEY_IPTV_URL, "");
+        return isDefaultIptvAddress(saved) ? BuildConfig.IPTV_SOURCE_URL : saved;
     }
 
     public boolean hasCustomIptvUrl() {
-        String url = iptvUrl();
-        return !url.isEmpty() && !BuildConfig.IPTV_SOURCE_URL.equals(url);
+        return !isDefaultIptvAddress(prefs.getString(KEY_IPTV_URL, ""));
+    }
+
+    private static boolean isDefaultIptvAddress(String url) {
+        return url.isEmpty() || BuildConfig.IPTV_SOURCE_URL.equals(url) || BuildConfig.IPTV_FALLBACK_URL.equals(url);
+    }
+
+    /** Keep existing per-channel preferences when the built-in list moves hosts. */
+    public static String iptvLineHistoryKey(String url) {
+        return BuildConfig.IPTV_SOURCE_URL.equals(url) ? BuildConfig.IPTV_FALLBACK_URL : url;
     }
 
     public void setIptvUrl(String url) {
-        prefs.edit().putString(KEY_IPTV_URL, url == null ? "" : url.trim()).apply();
+        String value = url == null ? "" : url.trim();
+        SharedPreferences.Editor edit = prefs.edit();
+        if (isDefaultIptvAddress(value)) edit.remove(KEY_IPTV_URL);
+        else edit.putString(KEY_IPTV_URL, value);
+        edit.apply();
     }
 
-    public String platformLiveUrl() {
-        return prefs.getString(KEY_PLATFORM_URL, BuildConfig.PLATFORM_LIVE_URL);
-    }
-
-    public void setPlatformLiveUrl(String url) {
-        prefs.edit().putString(KEY_PLATFORM_URL, url == null ? "" : url.trim()).apply();
-    }
 }
