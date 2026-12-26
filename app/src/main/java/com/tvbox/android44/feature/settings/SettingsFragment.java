@@ -731,12 +731,9 @@ public class SettingsFragment extends Fragment {
         }
         downloadedApk = download.apk();
         if (downloadedApk != null) {
-            new AlertDialog.Builder(requireActivity(), R.style.TvDialog)
-                    .setTitle(R.string.ota_ready_to_install)
-                    .setPositiveButton(R.string.install_update, (dialog, which) -> installApk())
-                    .setNeutralButton(R.string.save_apk, (dialog, which) -> saveDownloadedApk())
-                    .setNegativeButton(R.string.cancel, null)
-                    .show();
+            if (getActivity() instanceof MainActivity) {
+                ((MainActivity) requireActivity()).showDownloadedUpdateOptions();
+            }
             return;
         }
         checkUpdate();
@@ -817,6 +814,12 @@ public class SettingsFragment extends Fragment {
         }
     }
 
+    public void useDownloadedUpdate(boolean install) {
+        downloadedApk = TvBoxApp.get().updateDownload().apk();
+        if (install) installApk();
+        else saveDownloadedApk();
+    }
+
     private void installApk() {
         if (downloadedApk == null || !downloadedApk.exists()) {
             downloadedApk = null;
@@ -830,14 +833,31 @@ public class SettingsFragment extends Fragment {
             return;
         }
         try {
-            startActivity(updates.buildInstallIntent(downloadedApk));
+            Intent install = updates.buildInstallIntent(downloadedApk);
+            try {
+                startActivity(install);
+            } catch (ActivityNotFoundException error) {
+                Intent retry = updates.buildSystemInstallRetry(install);
+                if (retry == null) throw error;
+                startActivity(retry);
+            }
         } catch (ActivityNotFoundException e) {
             android.util.Log.w("TVBOX_OTA", "Package installer unavailable", e);
-            toast("系统没有可用的安装器");
+            offerSaveAfterInstallFailure(R.string.ota_installer_unavailable);
         } catch (SecurityException e) {
             android.util.Log.w("TVBOX_OTA", "Package installer access blocked", e);
-            toast("系统拒绝安装，请检查安装权限");
+            offerSaveAfterInstallFailure(R.string.ota_installer_blocked);
         }
+    }
+
+    private void offerSaveAfterInstallFailure(int reason) {
+        AlertDialog fallback = new AlertDialog.Builder(requireActivity(), R.style.TvDialog)
+                .setTitle(R.string.ota_install_failed_title)
+                .setMessage(reason)
+                .setPositiveButton(R.string.save_apk, (dialog, which) -> saveDownloadedApk())
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+        fallback.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
     }
 
     private void showInstallPermissionOptions(final UpdateRepository updates) {

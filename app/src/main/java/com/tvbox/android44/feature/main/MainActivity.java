@@ -12,6 +12,7 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
@@ -35,6 +36,7 @@ import com.tvbox.android44.feature.platformlive.PlatformLiveActivity;
 import com.tvbox.android44.feature.recommend.RecommendFragment;
 import com.tvbox.android44.feature.search.SearchFragment;
 import com.tvbox.android44.feature.settings.SettingsFragment;
+import com.tvbox.android44.feature.settings.UpdateDownload;
 import com.tvbox.android44.feature.settings.UpdateDownloadService;
 import com.tvbox.android44.feature.settings.HomeSourcePicker;
 
@@ -67,6 +69,8 @@ public class MainActivity extends BaseActivity {
     private UpdateRepository.CheckHandle startupCheck;
     private long startupToken;
     private androidx.appcompat.app.AlertDialog startupPrompt;
+    private AlertDialog downloadedUpdatePrompt;
+    private final Runnable updateReadyListener = this::maybeShowDownloadedUpdate;
     private AppUpdate deferredStartupUpdate;
     private HomeSourcePicker onboardingPicker;
     private boolean catalogCheckedForOnboarding;
@@ -136,6 +140,7 @@ public class MainActivity extends BaseActivity {
     @Override protected void onStart() {
         super.onStart();
         final TvBoxApp app = TvBoxApp.get();
+        app.updateDownload().addListener(updateReadyListener);
         if (BuildConfig.SOURCE_CATALOG_SYNC && app.settings().useDefaultApis()) {
             if (app.settings().isHomeSourcePromptHandled()) app.sourceCatalog().checkForUpdates();
             else app.sourceCatalog().checkForUpdates(() -> {
@@ -166,8 +171,44 @@ public class MainActivity extends BaseActivity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        maybeShowDownloadedUpdate();
         showStartupUpdateIfReady();
         maybeOfferHomeSourcePicker();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) maybeShowDownloadedUpdate();
+    }
+
+    private void maybeShowDownloadedUpdate() {
+        if (!foreground || !hasWindowFocus() || startupPrompt != null || onboardingPicker != null
+                || isFinishing() || isActivityDestroyed()) return;
+        if (TvBoxApp.get().updateDownload().hasPendingInstallPrompt()) showDownloadedUpdateOptions();
+    }
+
+    public void showDownloadedUpdateOptions() {
+        if (!foreground || downloadedUpdatePrompt != null || isFinishing() || isActivityDestroyed()) return;
+        UpdateDownload download = TvBoxApp.get().updateDownload();
+        if (download.apk() == null) return;
+        AlertDialog prompt = new AlertDialog.Builder(this, R.style.TvDialog)
+                .setTitle(R.string.ota_ready_to_install)
+                .setPositiveButton(R.string.install_update, (dialog, which) -> openDownloadedUpdateAction(true))
+                .setNeutralButton(R.string.save_apk, (dialog, which) -> openDownloadedUpdateAction(false))
+                .setNegativeButton(R.string.cancel, null)
+                .create();
+        downloadedUpdatePrompt = prompt;
+        prompt.setOnDismissListener(dialog -> downloadedUpdatePrompt = null);
+        prompt.show();
+        download.markInstallPromptShown();
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).requestFocus();
+    }
+
+    private void openDownloadedUpdateAction(boolean install) {
+        selectTab(Tab.SETTINGS, false, R.id.settings_update_action);
+        getSupportFragmentManager().executePendingTransactions();
+        Fragment page = fragments.get(Tab.SETTINGS);
+        if (page instanceof SettingsFragment) ((SettingsFragment) page).useDownloadedUpdate(install);
     }
 
     @Override protected void onPause() {
@@ -198,6 +239,7 @@ public class MainActivity extends BaseActivity {
     private void maybeOfferHomeSourcePicker() {
         if (!foreground || !catalogCheckedForOnboarding || current != Tab.HOME
                 || isFinishing() || isActivityDestroyed() || onboardingPicker != null || startupPrompt != null
+                || downloadedUpdatePrompt != null || TvBoxApp.get().updateDownload().hasPendingInstallPrompt()
                 || TvBoxApp.get().settings().isHomeSourcePromptHandled()) return;
         List<ApiLine> sources = TvBoxApp.get().settings().allApis();
         if (sources.isEmpty()) return;
@@ -236,6 +278,7 @@ public class MainActivity extends BaseActivity {
     }
 
     @Override protected void onStop() {
+        TvBoxApp.get().updateDownload().removeListener(updateReadyListener);
         searchMenuDown = false;
         if (startupCheck != null) startupCheck.cancel();
         startupCheck = null;
@@ -244,6 +287,11 @@ public class MainActivity extends BaseActivity {
         if (startupPrompt != null) startupPrompt.dismiss();
         startupPrompt = null;
         super.onStop();
+    }
+
+    @Override protected void onDestroy() {
+        if (downloadedUpdatePrompt != null) downloadedUpdatePrompt.dismiss();
+        super.onDestroy();
     }
 
     private void bindNav(int viewId, final Tab tab) {

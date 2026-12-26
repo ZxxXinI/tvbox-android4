@@ -240,7 +240,17 @@ public class UpdateRepository {
         return intent;
     }
 
-    private ComponentName findLegacyInstaller(Intent install) {
+    /** Some systems do not deliver the implicit request. Retry only a system handler
+     * registered for the same install request, never the generic file chooser. */
+    public Intent buildSystemInstallRetry(Intent install) {
+        if (install.getComponent() != null || !Intent.ACTION_INSTALL_PACKAGE.equals(install.getAction())) {
+            return null;
+        }
+        ComponentName installer = findSystemInstaller(install);
+        return installer == null ? null : new Intent(install).setComponent(installer);
+    }
+
+    private ComponentName findSystemInstaller(Intent install) {
         for (ResolveInfo match : context.getPackageManager().queryIntentActivities(
                 install, PackageManager.MATCH_DEFAULT_ONLY)) {
             if (match.activityInfo == null || !match.activityInfo.exported
@@ -250,6 +260,12 @@ public class UpdateRepository {
                 return new ComponentName(match.activityInfo.packageName, match.activityInfo.name);
             }
         }
+        return null;
+    }
+
+    private ComponentName findLegacyInstaller(Intent install) {
+        ComponentName registered = findSystemInstaller(install);
+        if (registered != null) return registered;
         try {
             // Some old builds do not return their own installer from the app-side query.
             ComponentName aosp = new ComponentName("com.android.packageinstaller",

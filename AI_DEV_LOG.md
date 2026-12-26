@@ -932,3 +932,11 @@
 
 - GitHub 和 Gitee 已公开 v0.0.13，五项附件齐全，源码标签树一致。Gitee 五项附件及 GitHub 原始 APK、最新版清单和加速 APK 均匿名下载验证；发布脚本 19 项回归通过。
 - 根 `update.json` 同步到 code13，与发行附件保持一致，保留 GitHub 加速主地址与 Gitee 备用地址。签名、校验值与公开链接见 [v0.0.13 发布记录](docs/44-v0.0.13发布记录.md)。
+
+### 2026-12-25 22:28 OTA 下载完成弹窗与安装失败回退
+
+- `UpdateDownload.java` 记录已校验 APK 尚未提示的状态，`MainActivity.java` 在前台有焦点时提示一次「安装更新 / 保存 / 取消」。后台完成在回到应用主界面后提示；关闭后保留设置页手动入口，不自动安装。
+- `SettingsFragment.java` 和 `UpdateRepository.java` 处理 22:17 ADB 日志中观察到的安装器启动失败：隐式请求未被接收时仅向匹配的系统安装器重试；仍失败时保留 APK 并直接提供保存选项。原安装权限、已校验文件及旧系统分支不变。
+- `StartupUpdateFlowTest.java`、`UpdateRepositoryTest.java` 补充弹窗去重、后台返回、校验失败、系统安装器匹配及保存回退。Android API 16、19 和 28 共 53 项 OTA 定向回归通过。
+- Release 构建及 Lint 通过（0 错误、72 警告）。本地测试 APK 仍为 v0.0.13/code13、minSdk16，原发行证书及 v1 签名通过校验，SHA-256 `452b62efb00c78b4f9f26849a9f42dff26caecd7be98ae829310ba531a0594ee`。
+- 详见 [OTA 安装器与保存安装包回退](docs/23-OTA安装器与保存安装包回退.md)。本轮不修改已发布 OTA、不覆盖 ADB 上的应用。

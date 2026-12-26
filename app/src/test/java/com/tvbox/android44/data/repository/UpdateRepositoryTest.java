@@ -144,6 +144,41 @@ public class UpdateRepositoryTest {
         assertEquals("/mirror/update.json", server.takeRequest(5, TimeUnit.SECONDS).getPath());
     }
 
+    @Test public void installerRetryKeepsTheVerifiedUriAndOnlyTargetsSystemHandlers() {
+        Intent install = new Intent(Intent.ACTION_INSTALL_PACKAGE)
+                .setDataAndType(Uri.parse("content://test.fileprovider/ota/update.apk"),
+                        "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        ResolveInfo thirdParty = installerHandler("test.thirdparty.app", 0, true);
+        ResolveInfo privateSystem = installerHandler("test.private.system", ApplicationInfo.FLAG_SYSTEM, false);
+        ResolveInfo system = installerHandler("test.system.installer", ApplicationInfo.FLAG_SYSTEM, true);
+        org.robolectric.shadows.ShadowPackageManager pm = Shadows.shadowOf(context.getPackageManager());
+        pm.addResolveInfoForIntent(install, java.util.Arrays.asList(thirdParty, privateSystem));
+        assertNull(repo.buildSystemInstallRetry(install));
+        pm.addResolveInfoForIntent(install, system);
+        Intent retry = repo.buildSystemInstallRetry(install);
+        assertNotNull(retry);
+        assertEquals("test.system.installer", retry.getComponent().getPackageName());
+        assertEquals(install.getData(), retry.getData());
+        assertEquals(install.getAction(), retry.getAction());
+        assertEquals(install.getFlags(), retry.getFlags());
+        assertNull(repo.buildSystemInstallRetry(retry));
+        assertNull(repo.buildSystemInstallRetry(new Intent(install).setAction(Intent.ACTION_VIEW)));
+    }
+
+    private static ResolveInfo installerHandler(String pkg, int flags, boolean exported) {
+        ResolveInfo match = new ResolveInfo();
+        match.isDefault = true;
+        match.activityInfo = new ActivityInfo();
+        match.activityInfo.name = "Installer";
+        match.activityInfo.packageName = pkg;
+        match.activityInfo.exported = exported;
+        match.activityInfo.applicationInfo = new ApplicationInfo();
+        match.activityInfo.applicationInfo.packageName = pkg;
+        match.activityInfo.applicationInfo.flags = flags;
+        return match;
+    }
+
     @Test public void verifiesMirrorApkWhenPrimaryDoesNotMatch() throws Exception {
         AppUpdate update = update();
         update.apkFallbackUrl = server.url("/mirror/app.apk").toString();
