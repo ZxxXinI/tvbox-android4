@@ -581,20 +581,34 @@ public class SettingsRepository {
 
     public String iptvUrl() {
         String saved = prefs.getString(KEY_IPTV_URL, "");
-        return isDefaultIptvAddress(saved) ? BuildConfig.IPTV_SOURCE_URL : saved;
+        // PoC: the default live source is the built-in Yangshipin source (ysp://live).
+        // Old installs may have the previous HTTP default persisted; treat it as default too,
+        // so the original HTTP IPTV feed is disabled unless the user explicitly re-enters it.
+        if (saved.isEmpty() || isLegacyHttpIptvAddress(saved)) return BuildConfig.IPTV_SOURCE_URL;
+        return saved;
     }
 
     public boolean hasCustomIptvUrl() {
         return !isDefaultIptvAddress(prefs.getString(KEY_IPTV_URL, ""));
     }
 
+    /** Old built-in HTTP feed default (before the Yangshipin PoC switch). */
+    private static boolean isLegacyHttpIptvAddress(String url) {
+        return "http://120.46.147.127/tvbox/result.txt".equals(url)
+                || "http://20.205.10.127:8787/tvbox/result.txt".equals(url);
+    }
+
     private static boolean isDefaultIptvAddress(String url) {
-        return url.isEmpty() || BuildConfig.IPTV_SOURCE_URL.equals(url) || BuildConfig.IPTV_FALLBACK_URL.equals(url);
+        return url.isEmpty()
+                || BuildConfig.IPTV_SOURCE_URL.equals(url)
+                || (!BuildConfig.IPTV_FALLBACK_URL.isEmpty() && BuildConfig.IPTV_FALLBACK_URL.equals(url))
+                || isLegacyHttpIptvAddress(url);
     }
 
     /** Keep existing per-channel preferences when the built-in list moves hosts. */
     public static String iptvLineHistoryKey(String url) {
-        return BuildConfig.IPTV_SOURCE_URL.equals(url) ? BuildConfig.IPTV_FALLBACK_URL : url;
+        return BuildConfig.IPTV_SOURCE_URL.equals(url) && !BuildConfig.IPTV_FALLBACK_URL.isEmpty()
+                ? BuildConfig.IPTV_FALLBACK_URL : url;
     }
 
     public void setIptvUrl(String url) {

@@ -35,8 +35,9 @@ android {
         buildConfigField "String", "OTA_FALLBACK_MANIFEST_URL", groovy.json.JsonOutput.toJson(
                 otaManifest == defaultOtaManifest ? 'https://gitee.com/zhen-xin/tvbox-android4/raw/main/update.json' : '')
         buildConfigField "boolean", "SOURCE_CATALOG_SYNC", injectedProp('TVBOX_SOURCE_CATALOG_SYNC', 'true').toBoolean().toString()
-        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'http://120.46.147.127/tvbox/result.txt'))
-        buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('http://20.205.10.127:8787/tvbox/result.txt')
+        // PoC default: built-in Yangshipin live source (in-APK native signer + CMG decrypt); old HTTP IPTV feeds disabled by default
+        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'ysp://live'))
+        buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('')
     }
 
     compileOptions {
