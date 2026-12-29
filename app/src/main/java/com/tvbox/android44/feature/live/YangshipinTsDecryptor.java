@@ -15,7 +15,9 @@ public final class YangshipinTsDecryptor {
     private static final String TAG = "YspCmg";
 
     private final String playerTag;
-    private final int vclBudget = 150000;
+    // NativeWasmTv restarts the CMG wasm runtime every 150 VCL NALs at an SPS boundary.
+    // We reset the runtime per segment anyway (see decrypt()), so this is just a safety bound.
+    private final int vclBudget = 150;
 
     // runtime state, mirrors Ctx
     private int vclSinceRestart;
@@ -39,9 +41,14 @@ public final class YangshipinTsDecryptor {
         int vpid = findVideoPid(ts, sz);
         if (vpid < 0) return null;
 
-        // fresh runtime per segment
+        // Fresh runtime per segment. IMPORTANT: the native runtime is process-global; after the
+        // first segment g_initialized stays true, and configureRuntimeForProbe is silently IGNORED
+        // ("already initialized") unless we resetRuntimeForProbe() first. Without the reset,
+        // segment 2+ was decrypted with stale CMG wasm state -> garbage H.264 -> green screen.
         resetState();
-        NativeCmgDecryptor.configureLocationForProbe("https://yangshipin.cn/tv/home");
+        NativeCmgDecryptor.setClockForProbe(System.currentTimeMillis());
+        NativeCmgDecryptor.resetRuntimeForProbe();
+        NativeCmgDecryptor.configureLocationForProbe("https://www.yangshipin.cn/tv/home");
         NativeCmgDecryptor.configureRuntimeForProbe(playerTag, 0);
         if (!NativeCmgDecryptor.initializeRuntimeForProbe()) return null;
 
@@ -96,6 +103,7 @@ public final class YangshipinTsDecryptor {
             writebackPes(ts, packetOffsets, transportOffsets, slotCount, headerOffset, headerLength, packetLength, pesBytes, dl);
         }
         if (decodeCalls == 0) return null;   // not a CMG stream / nothing decrypted
+        normalizeVideoContinuityCounters(ts, vpid);
         return ts;
     }
 
@@ -149,6 +157,15 @@ public final class YangshipinTsDecryptor {
                         liveVideoDecodeEnabled = ((dec[2] & 3) == 1) || ((dec[2] & 3) == 2);
                     }
                     if (dec.length < nl) replacement = dec.length;
+                }
+                // SPS compatibility (NativeWasmTv h264SpsCompatibility, default true): clear the
+                // constraint_set flags in the SPS byte after profile_idc (0x01 -> 0x00), so the
+                // codec is reported as avc1.640029 instead of avc1.640129. Hardware decoders on
+                // phones reject/garble the raw constraint byte (green screen).
+                if (ne > ns + 3) {
+                    int before = d[ns + 2] & 0xff;
+                    int after = before & 0xfc;
+                    if (before != after) d[ns + 2] = (byte) after;
                 }
             } else if (liveVideoDecodeEnabled && (nt == 1 || nt == 5)) {
                 int nl = ne - ns;
@@ -224,6 +241,31 @@ public final class YangshipinTsDecryptor {
                 System.arraycopy(data, dataOff, ts, payloadOff, count);
                 dataOff += count;
             }
+        }
+    }
+
+    /**
+     * After TS writeback the adaptation-field layout may change (a packet loses or gains payload),
+     * so continuity counters must be recomputed as NativeWasmTv's normalizeVideoContinuityCounters
+     * does: payload packets increment the counter, adaptation-only packets keep it.
+     */
+    private static void normalizeVideoContinuityCounters(byte[] ts, int videoPid) {
+        int lastCounter = -1;
+        for (int packetOffset = 0; packetOffset + 188 <= ts.length; packetOffset += 188) {
+            if (ts[packetOffset] != 0x47) continue;
+            int pid = ((ts[packetOffset + 1] & 0x1f) << 8) | (ts[packetOffset + 2] & 0xff);
+            if (pid != videoPid) continue;
+            int adaptationControl = (ts[packetOffset + 3] >> 4) & 3;
+            boolean hasPayload = (adaptationControl & 1) != 0;
+            int originalCounter = ts[packetOffset + 3] & 0x0f;
+            int nextCounter;
+            if (lastCounter < 0) nextCounter = originalCounter;
+            else if (hasPayload) nextCounter = (lastCounter + 1) & 0x0f;
+            else nextCounter = lastCounter;
+            if (originalCounter != nextCounter) {
+                ts[packetOffset + 3] = (byte) ((ts[packetOffset + 3] & 0xf0) | nextCounter);
+            }
+            lastCounter = nextCounter;
         }
     }
 

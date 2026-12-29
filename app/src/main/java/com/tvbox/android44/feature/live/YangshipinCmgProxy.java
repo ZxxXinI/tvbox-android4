@@ -77,7 +77,10 @@ public final class YangshipinCmgProxy {
                 return t;
             }
         });
-        decryptor = new YangshipinTsDecryptor(String.valueOf(System.currentTimeMillis() * 1000L + 1));
+        // playerTag MUST be a 13-digit millisecond epoch timestamp (the runtime derives the
+        // CMG update-tag sequence from it). A 16-digit microsecond-ish value makes the wasm
+        // skip most decode steps -> only part of each slice is decrypted -> green screen.
+        decryptor = new YangshipinTsDecryptor(String.valueOf(System.currentTimeMillis()));
         client = HttpClients.withTimeout(20000);
         pool.submit(new Runnable() {
             @Override public void run() { acceptLoop(); }
