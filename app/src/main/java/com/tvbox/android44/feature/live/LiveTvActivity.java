@@ -100,6 +100,9 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private RecyclerView epgList;
     private EpgAdapter epgAdapter;
     private boolean epgOpen;
+    /** 当前正在浏览的频道在 channelList adapter 里的位置（节目单跟随的频道）。
+     *  不能用 getFocusedChild()：打开节目单后焦点在 epgList，channelList 就没有 focused child 了。 */
+    private int epgChannelPos = RecyclerView.NO_POSITION;
 
     private final Runnable epgRefresh = new Runnable() {
         @Override
@@ -171,6 +174,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         });
         channelList.setAdapter(adapter);
         adapter.setOnChannelFocusListener(position -> {
+            epgChannelPos = position;
             if (epgOpen) updateEpgPanelForFocusedChannel();
         });
         epgToggle = findViewById(R.id.live_epg_toggle);
@@ -369,6 +373,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         LiveChannelGroup group = groups.get(index);
         int playingPosition = group.channels.indexOf(flatChannels.get(channelIndex));
         adapter.setChannels(group.channels, playingPosition);
+        epgChannelPos = RecyclerView.NO_POSITION;
         channelPosition = Math.max(0, playingPosition);
         channelList.scrollToPosition(channelPosition);
     }
@@ -415,7 +420,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (down) {
-                    if (channelList.hasFocus()) {
+                    if (channelList.hasFocus() || focusedChannelPosition() != RecyclerView.NO_POSITION) {
                         if (!epgOpen) openEpgPanel();
                     } else if (!epgList.hasFocus()) {
                         focusChannel();
@@ -571,8 +576,14 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     private void updateEpgPanelForFocusedChannel() {
         if (!epgOpen || epgAdapter == null) return;
         int pos = focusedChannelPosition();
-        if (pos == RecyclerView.NO_POSITION) pos = adapter.getPlayingPosition();
-        LiveChannel ch = pos == RecyclerView.NO_POSITION ? null : adapter.channelAt(pos);
+        if (pos != RecyclerView.NO_POSITION) {
+            epgChannelPos = pos;
+        } else if (epgChannelPos != RecyclerView.NO_POSITION) {
+            pos = epgChannelPos;
+        } else {
+            pos = adapter.getPlayingPosition();
+        }
+        LiveChannel ch = pos < 0 || pos >= adapter.getItemCount() ? null : adapter.channelAt(pos);
         if (ch == null) {
             epgStatus.setText("节目单：暂不支持");
             epgAdapter.setItems(null);
