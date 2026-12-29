@@ -1,15 +1,14 @@
 ﻿{
-  "versionCode": 14,
-  "versionName": "0.0.14",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.14/app-release.apk",
-  "apkSha256": "008b491275920bdfe37e2c437258f91d1ca61d03edc5ab5f9a87ab14c7458b99",
-  "apkSize": 3204014,
+  "versionCode": 15,
+  "versionName": "0.0.15",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.15/app-release.apk",
+  "apkSha256": "804f1614f2f7f27521496f7470dbea0387a21495ba3c3016efb05c98c274d6fc",
+  "apkSize": 3207453,
   "force": false,
   "changelog": [
-    "平台直播改为本机直连；电视默认频道清单优先 Flexus，失败时回退原地址。",
-    "电视搜索和 AI 推荐合并，优化遥控键盘、片名联想和分类设置。",
-    "新增按剧设置片头片尾，新增自定义影视源不再打断当前首页。",
-    "统一详情页与历史页按钮样式，修复更新完成后安装弹窗及手动保存入口。"
+    "设置改为实际字号，默认 16sp，用加减按钮每次调整 1sp。",
+    "点播、电视、直播、搜索和历史等页面跟随应用字号，改善大字布局。",
+    "修复 OTA 没有安装器的问题；旧版若仍报错，请保存 APK 或下载新版覆盖安装。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.14/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.15/app-release.apk"
 }
