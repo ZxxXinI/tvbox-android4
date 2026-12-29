@@ -222,6 +222,7 @@ public class SettingsRepository {
 
     /** URL 基本合法性（保存前校验用）。 */
     public static boolean isValidBaseUrl(String raw) {
+        if (raw != null && "ysp://live".equals(raw.trim())) return true;   // PoC: built-in Yangshipin source
         return !normalizeBaseUrl(raw).isEmpty();
     }
 

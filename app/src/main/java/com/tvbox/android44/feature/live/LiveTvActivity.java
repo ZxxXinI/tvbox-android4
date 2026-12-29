@@ -200,6 +200,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     }
 
     private void scheduleCustomRefresh(String source) {
+        if (YangshipinChannels.isYangshipinSource(source)) return;   // PoC: built-in Yangshipin list
         if (!started || !TvBoxApp.get().settings().hasCustomIptvUrl()) return;
         handler.removeCallbacks(refreshCustomChannels);
         long delay = TvBoxApp.get().live().nextCustomRefreshDelay(source);

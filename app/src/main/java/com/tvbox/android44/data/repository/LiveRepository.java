@@ -91,11 +91,24 @@ public class LiveRepository {
         final CancelScope scope = new CancelScope();
         executor.execute(() -> {
             synchronized (loadLock) {
-                if (!obsolete(url, scope)) {
-                    load(url, custom, forceRefresh, (result, refreshing) -> {
-                        if (!obsolete(url, scope)) callback.onResult(result, refreshing);
-                    }, scope);
+                if (obsolete(url, scope)) return;
+                // PoC: built-in Yangshipin live source backed by the in-process native CMG proxy.
+                if (com.tvbox.android44.feature.live.YangshipinChannels.isYangshipinSource(url)) {
+                    try {
+                        com.tvbox.android44.feature.live.YangshipinCmgProxy proxy =
+                                com.tvbox.android44.feature.live.YangshipinCmgProxy.get();
+                        List<LiveChannelGroup> groups =
+                                com.tvbox.android44.feature.live.YangshipinChannels.build(proxy.baseUrl());
+                        deliver(callback, scope, new Result.Success<List<LiveChannelGroup>>(groups, "ysp", false), false);
+                    } catch (Throwable t) {
+                        deliver(callback, scope, new Result.Failure<List<LiveChannelGroup>>(
+                                ErrorKind.PARSE, "央视频源启动失败: " + t, t), false);
+                    }
+                    return;
                 }
+                load(url, custom, forceRefresh, (result, refreshing) -> {
+                    if (!obsolete(url, scope)) callback.onResult(result, refreshing);
+                }, scope);
             }
         });
         return scope;

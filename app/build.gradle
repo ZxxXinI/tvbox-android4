@@ -14,7 +14,7 @@ def injectedProp = { String name, String defaultValue ->
     return localProps.getProperty(name, defaultValue)
 }
 
-def defaultOtaManifest = 'https://github.com/ZxxXinI/tvbox-android4/releases/latest/download/update.json'
+def defaultOtaManifest = ''   // PoC: no upstream OTA prompts in the Yangshipin test build
 def otaManifest = injectedProp('TVBOX_OTA_MANIFEST_URL', defaultOtaManifest)
 
 android {
@@ -22,7 +22,7 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.tvbox.android44"
+        applicationId "com.tvbox.android44.ysp"
         minSdk 16          // Android 4.1 / API 16 compatibility baseline
         targetSdk 28       // 侧载版基线
         versionCode injectedProp('TVBOX_VERSION_CODE', '15').toInteger()
@@ -112,6 +112,10 @@ android {
         exclude 'META-INF/DEPENDENCIES'
         exclude 'META-INF/NOTICE'
         exclude 'META-INF/LICENSE'
+        jniLibs {
+            // yangshipin.so must be extracted (legacy packaging) so System.loadLibrary can dlopen it
+            useLegacyPackaging true
+        }
     }
 }
 
