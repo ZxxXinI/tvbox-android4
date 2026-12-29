@@ -240,19 +240,51 @@ public final class YangshipinCmgProxy {
                 }
                 byte[] enc = resp.body().bytes();
                 Log.i("YspProxy", "seg fetched " + enc.length + " bytes");
-                clear = decryptor.decrypt(enc);
-                if (clear == null) {
-                    Log.e("YspProxy", "decrypt failed len=" + enc.length);
-                    send(sock, 502, "text/plain", "decrypt failed".getBytes("UTF-8"));
-                    return;
+                if (isPlainH264(enc)) {
+                    // Some channels are NOT CMG-encrypted: they are plain H.264 HLS. Their SPS has
+                    // constraint_set flags 0x00 (67640029 / 67640028), whereas CMG channels carry
+                    // 0x01 (67640129). Passing them to the CMG decryptor yields no VCL decodes
+                    // (decrypt() -> null -> 502) or garbage. Pass the TS through untouched.
+                    clear = enc;
+                    Log.i("YspProxy", "seg is plain H.264 (not CMG) - pass through " + clear.length + " bytes");
+                } else {
+                    clear = decryptor.decrypt(enc);
+                    if (clear == null) {
+                        Log.e("YspProxy", "decrypt failed len=" + enc.length);
+                        send(sock, 502, "text/plain", "decrypt failed".getBytes("UTF-8"));
+                        return;
+                    }
+                    Log.i("YspProxy", "seg decrypted " + clear.length + " bytes");
                 }
-                Log.i("YspProxy", "seg decrypted " + clear.length + " bytes");
                 synchronized (segCache) { segCache.put(u, clear); }
             } finally {
                 resp.close();
             }
         }
         send(sock, 200, "video/mp2t", clear);
+    }
+
+    /**
+     * Detect a plain (non-CMG) H.264 TS segment: locate the first SPS NAL (type 7) and look at
+     * its constraint_set flags byte (the 3rd byte of the NAL). Plain channels have 0x00 there
+     * (67640029 / 67640028), CMG-encrypted channels have 0x01 (67640129 / 67640128).
+     */
+    private static boolean isPlainH264(byte[] ts) {
+        int n = Math.min(ts.length, 512 * 1024);
+        for (int i = 0; i + 8 < n; i++) {
+            if (ts[i] != 0 || ts[i + 1] != 0) continue;
+            int sc;
+            if (ts[i + 2] == 1) sc = i;
+            else if (ts[i + 2] == 0 && ts[i + 3] == 1) sc = i + 1;
+            else continue;
+            int nal = sc + 3;
+            if (nal + 3 >= n) break;
+            if ((ts[nal] & 0x1f) == 7 && (ts[nal + 1] & 0xff) == 0x64) {
+                int constraint = ts[nal + 2] & 0xff;
+                return constraint == 0x00;
+            }
+        }
+        return false;
     }
 
     private static Map<String, String> query(String path) {
