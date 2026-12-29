@@ -91,7 +91,7 @@ public final class YangshipinChannels {
     public static List<LiveChannelGroup> build(String proxyBaseUrl) {
         List<LiveChannelGroup> groups = new ArrayList<LiveChannelGroup>();
         LiveChannelGroup cctv = new LiveChannelGroup("央视频道");
-        LiveChannelGroup other = new LiveChannelGroup("卫视 / 教育");
+        LiveChannelGroup other = new LiveChannelGroup("卫视频道");
         groups.add(cctv);
         groups.add(other);
         int number = 0;
