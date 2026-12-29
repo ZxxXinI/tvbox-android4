@@ -126,6 +126,10 @@ public class SettingsFragment extends Fragment {
         ((TextView) root.findViewById(R.id.settings_header_version))
                 .setText(getString(R.string.tv_release_version, BuildConfig.VERSION_NAME));
         btnFont = root.findViewById(R.id.settings_font);
+        btnFont.setStepper(
+                getString(R.string.font_size_sp, TvBoxApp.get().settings().fontSizeSp()),
+                v -> adjustFontSize(-SettingsRepository.FONT_SIZE_STEP_SP),
+                v -> adjustFontSize(SettingsRepository.FONT_SIZE_STEP_SP));
         btnApi = root.findViewById(R.id.settings_api);
         btnAiProvider = root.findViewById(R.id.settings_ai_provider);
         btnAiKey = root.findViewById(R.id.settings_ai_key);
@@ -186,12 +190,6 @@ public class SettingsFragment extends Fragment {
         otaProgress = root.findViewById(R.id.settings_ota_progress);
         btnIptv = root.findViewById(R.id.settings_iptv);
 
-        btnFont.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickFont();
-            }
-        });
         btnApi.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -343,9 +341,18 @@ public class SettingsFragment extends Fragment {
             return true;
         }
         if (workspace != null) return workspace.move(id, code);
-        int index = indexOf(LEFT_ROWS, id);
+        if (id == R.id.settings_font_minus && code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            requestRemoteFocus(root, R.id.settings_font_plus);
+            return true;
+        }
+        if (id == R.id.settings_font_plus && code == KeyEvent.KEYCODE_DPAD_LEFT) {
+            requestRemoteFocus(root, R.id.settings_font_minus);
+            return true;
+        }
+        int rowId = navigationRowId(id);
+        int index = indexOf(LEFT_ROWS, rowId);
         boolean left = index >= 0;
-        if (!left) index = indexOf(RIGHT_ROWS, id);
+        if (!left) index = indexOf(RIGHT_ROWS, rowId);
         if (index < 0) return false;
         int[] rows = left ? LEFT_ROWS : RIGHT_ROWS;
         if (vertical) {
@@ -369,6 +376,11 @@ public class SettingsFragment extends Fragment {
         return -1;
     }
 
+    static int navigationRowId(int id) {
+        return id == R.id.settings_font_minus || id == R.id.settings_font_plus
+                ? R.id.settings_font : id;
+    }
+
     public int entryFocusId() {
         return workspace == null ? R.id.settings_api : workspace.entry();
     }
@@ -384,6 +396,9 @@ public class SettingsFragment extends Fragment {
 
     private boolean requestRemoteFocus(View root, int id) {
         View button = root.findViewById(id);
+        if (id == R.id.settings_font && button instanceof SettingsRow) {
+            return ((SettingsRow) button).focusPrimaryControl();
+        }
         return button != null && button.getVisibility() == View.VISIBLE
                 && button.isEnabled() && button.requestFocus();
     }
@@ -431,9 +446,13 @@ public class SettingsFragment extends Fragment {
 
     private void refresh() {
         SettingsRepository s = TvBoxApp.get().settings();
-        String font = s.fontScale();
-        btnFont.setValue(getString(SettingsRepository.FONT_LARGE.equals(font) ? R.string.font_large
-                : (SettingsRepository.FONT_XLARGE.equals(font) ? R.string.font_xlarge : R.string.font_normal)));
+        int fontSizeSp = s.fontSizeSp();
+        boolean canDecrease = fontSizeSp > SettingsRepository.FONT_SIZE_MIN_SP;
+        boolean canIncrease = fontSizeSp < SettingsRepository.FONT_SIZE_MAX_SP;
+        View root = btnFont.getRootView();
+        View focused = root.findFocus();
+        btnFont.setValue(getString(R.string.font_size_sp, fontSizeSp));
+        btnFont.setStepperEnabled(canDecrease, canIncrease);
         ApiLine currentApi = s.currentApi();
         btnApi.setValue(currentApi == null ? getString(R.string.source_none_selected) : currentApi.name);
         AiProvider provider = s.aiProvider();
@@ -446,7 +465,11 @@ public class SettingsFragment extends Fragment {
         btnVodAdSkip.setValue(getString(s.vodAdSkip() ? R.string.enabled : R.string.disabled));
         btnCheckToggle.setValue(getString(s.checkUpdateOnStart() ? R.string.enabled : R.string.disabled));
         btnIptv.setText(getString(R.string.iptv_url_label, s.iptvUrl()));
-        View root = btnFont.getRootView();
+        if (!canDecrease && focused != null && focused.getId() == R.id.settings_font_minus) {
+            requestRemoteFocus(root, R.id.settings_font_plus);
+        } else if (!canIncrease && focused != null && focused.getId() == R.id.settings_font_plus) {
+            requestRemoteFocus(root, R.id.settings_font_minus);
+        }
         ((SettingsRow) root.findViewById(R.id.settings_outro_skip)).setValue(
                 PlayerOptionsDialog.introLabel(requireContext(), s.defaultOutroSeconds()));
         ((SettingsRow) root.findViewById(R.id.settings_default_apis)).setToggleState(s.useDefaultApis());
@@ -480,20 +503,14 @@ public class SettingsFragment extends Fragment {
 
     // ===== 外观 =====
 
-    private void pickFont() {
-        final String[] values = {SettingsRepository.FONT_NORMAL, SettingsRepository.FONT_LARGE,
-                SettingsRepository.FONT_XLARGE};
-        String current = TvBoxApp.get().settings().fontScale();
-        int checked = SettingsRepository.FONT_LARGE.equals(current) ? 1
-                : (SettingsRepository.FONT_XLARGE.equals(current) ? 2 : 0);
-        TvDialogs.singleChoice(getActivity(), "字体", listOf("正常", "大", "超大"), checked,
-                new TvDialogs.ChoiceListener() {
-                    @Override
-                    public void onChoice(int index) {
-                        TvBoxApp.get().settings().setFontScale(values[index]);
-                        recreateActivity();
-                    }
-                });
+    /** +/- 立即写入并重建页面，让新字号在所有页面生效；设置分类和按钮焦点会被恢复。 */
+    private void adjustFontSize(int deltaSp) {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        int before = settings.fontSizeSp();
+        int after = settings.adjustFontSize(deltaSp);
+        if (after == before) return;
+        refresh();
+        recreateActivity();
     }
 
     /** 字体经 attachBaseContext 生效，需重建 Activity；设置页所在页签会被恢复。 */
@@ -815,14 +832,7 @@ public class SettingsFragment extends Fragment {
             return;
         }
         try {
-            Intent install = updates.buildInstallIntent(downloadedApk);
-            try {
-                startActivity(install);
-            } catch (ActivityNotFoundException error) {
-                Intent retry = updates.buildSystemInstallRetry(install);
-                if (retry == null) throw error;
-                startActivity(retry);
-            }
+            updates.openInstaller(downloadedApk, this::startActivity);
         } catch (ActivityNotFoundException e) {
             android.util.Log.w("TVBOX_OTA", "Package installer unavailable", e);
             offerSaveAfterInstallFailure(R.string.ota_installer_unavailable);

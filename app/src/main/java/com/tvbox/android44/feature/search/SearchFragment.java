@@ -271,11 +271,11 @@ public class SearchFragment extends Fragment implements PageFocusState.Owner {
     }
 
     private int columnsForScale() {
-        String f = TvBoxApp.get().settings().fontScale();
-        if (SettingsRepository.FONT_XLARGE.equals(f)) {
+        float scale = com.tvbox.android44.common.FontScale.current();
+        if (scale >= 1.30f) {
             return AppConstants.GRID_COLUMNS_XLARGE;
         }
-        if (SettingsRepository.FONT_LARGE.equals(f)) {
+        if (scale >= 1.10f) {
             return AppConstants.GRID_COLUMNS_LARGE;
         }
         return AppConstants.GRID_COLUMNS_NORMAL;

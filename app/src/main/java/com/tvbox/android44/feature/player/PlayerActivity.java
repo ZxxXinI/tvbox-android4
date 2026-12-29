@@ -15,7 +15,6 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AppCompatActivity;
 
 import com.google.android.exoplayer2.ExoPlayer;
 import com.google.android.exoplayer2.PlaybackException;
@@ -32,6 +31,7 @@ import com.tvbox.android44.R;
 import com.tvbox.android44.common.ui.TvUi;
 import com.tvbox.android44.app.TvBoxApp;
 import com.tvbox.android44.common.AppConstants;
+import com.tvbox.android44.common.BaseActivity;
 import com.tvbox.android44.common.Result;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.local.VodCache;
@@ -59,7 +59,7 @@ import java.util.List;
  * - 播放/暂停、seek ±10s、上/下一集、倍速、自动下一集、手动/自动换线。
  * - 历史节流保存；音频焦点；屏幕常亮；离开释放全部资源。
  */
-public class PlayerActivity extends AppCompatActivity implements Player.Listener {
+public class PlayerActivity extends BaseActivity implements Player.Listener {
 
     public static final String EXTRA_API_ID = "apiId";
     public static final String EXTRA_MOVIE_ID = "movieId";
@@ -167,11 +167,6 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
     private boolean mediaHls;
     private boolean mediaFallbackUsed;
     private boolean stopped;
-    private boolean activityDestroyed;
-
-    private boolean isActivityDestroyed() {
-        return activityDestroyed || (android.os.Build.VERSION.SDK_INT >= 17 && isDestroyed());
-    }
     private boolean usingLastUrl;
     private boolean resumeWhenVisible = true;
     private boolean restoringSession;
@@ -1596,7 +1591,6 @@ public class PlayerActivity extends AppCompatActivity implements Player.Listener
 
     @Override
     protected void onDestroy() {
-        activityDestroyed = true;
         cancelResumeSearch();
         handler.removeCallbacksAndMessages(null);
         controller.destroy();

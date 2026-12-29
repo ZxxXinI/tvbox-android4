@@ -15,4 +15,6 @@
     <item type="id" name="settings_category_ai" />
     <item type="id" name="settings_category_update" />
     <item type="id" name="settings_category_about" />
+    <item type="id" name="settings_font_minus" />
+    <item type="id" name="settings_font_plus" />
 </resources>

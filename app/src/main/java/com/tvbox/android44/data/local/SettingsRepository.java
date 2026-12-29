@@ -44,6 +44,11 @@ public class SettingsRepository {
     public static final String FONT_NORMAL = "normal";
     public static final String FONT_LARGE = "large";
     public static final String FONT_XLARGE = "xlarge";
+    /** 用户可调字号范围（sp）；16sp 即原有正常字号。 */
+    public static final int FONT_SIZE_MIN_SP = 8;
+    public static final int FONT_SIZE_MAX_SP = 40;
+    public static final int FONT_SIZE_STEP_SP = 1;
+    public static final int FONT_SIZE_DEFAULT_SP = 16;
 
     private static final String PREFS = "settings";
     private static final String KEY_CURRENT_API = "current_api_id";
@@ -52,6 +57,8 @@ public class SettingsRepository {
     private static final String KEY_CUSTOM_APIS = "custom_apis";
     private static final String KEY_LEGACY_THEME = "theme";
     private static final String KEY_FONT = "font";
+    private static final String KEY_FONT_SIZE_SP = "font_size_sp";
+    private static final String KEY_LEGACY_FONT_SCALE_PERCENT = "font_scale_percent";
     private static final String KEY_AI_PROVIDER = "ai_provider";
     private static final String KEY_CUSTOM_AI_BASE = "ai_custom_base";
     private static final String KEY_AI_MODEL = "ai_model";
@@ -221,17 +228,82 @@ public class SettingsRepository {
     // ===== 字体 =====
 
     public String fontScale() {
-        String f = prefs.getString(KEY_FONT, FONT_NORMAL);
-        if (FONT_LARGE.equals(f) || FONT_XLARGE.equals(f)) {
-            return f;
+        if (!prefs.contains(KEY_FONT_SIZE_SP) && !prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+            String f = prefs.getString(KEY_FONT, FONT_NORMAL);
+            if (FONT_LARGE.equals(f) || FONT_XLARGE.equals(f)) return f;
         }
-        return FONT_NORMAL;
+        return String.valueOf(fontSizeSp());
+    }
+
+    /** 当前实际字号（sp），默认 16；同时兼容旧版三档字号和百分比配置。 */
+    public int fontSizeSp() {
+        int size;
+        if (prefs.contains(KEY_FONT_SIZE_SP)) {
+            size = prefs.getInt(KEY_FONT_SIZE_SP, FONT_SIZE_DEFAULT_SP);
+        } else if (prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+            size = Math.round(FONT_SIZE_DEFAULT_SP
+                    * prefs.getInt(KEY_LEGACY_FONT_SCALE_PERCENT, 100) / 100f);
+        } else {
+            String legacy = prefs.getString(KEY_FONT, FONT_NORMAL);
+            size = FONT_LARGE.equals(legacy) ? 19
+                    : (FONT_XLARGE.equals(legacy) ? 22 : FONT_SIZE_DEFAULT_SP);
+        }
+        return clampFontSizeSp(size);
+    }
+
+    public float fontScaleValue() {
+        if (!prefs.contains(KEY_FONT_SIZE_SP)) {
+            if (prefs.contains(KEY_LEGACY_FONT_SCALE_PERCENT)) {
+                return prefs.getInt(KEY_LEGACY_FONT_SCALE_PERCENT, 100) / 100f;
+            }
+            String legacy = prefs.getString(KEY_FONT, FONT_NORMAL);
+            if (FONT_LARGE.equals(legacy)) return 1.18f;
+            if (FONT_XLARGE.equals(legacy)) return 1.36f;
+        }
+        return fontSizeSp() / (float) FONT_SIZE_DEFAULT_SP;
+    }
+
+    /** 按实际字号设置，超出范围时自动限制在可用范围内。 */
+    public void setFontSizeSp(int sizeSp) {
+        prefs.edit().remove(KEY_FONT).remove(KEY_LEGACY_FONT_SCALE_PERCENT)
+                .putInt(KEY_FONT_SIZE_SP, clampFontSizeSp(sizeSp))
+                .apply();
+    }
+
+    /** 供设置页 +/- 调用，返回调整后的实际字号（sp）。 */
+    public int adjustFontSize(int deltaSp) {
+        int current = fontSizeSp();
+        int next = clampFontSizeSp(current + deltaSp);
+        if (next != current) setFontSizeSp(next);
+        return next;
     }
 
     public void setFontScale(String font) {
-        String f = FONT_LARGE.equals(font) ? FONT_LARGE
-                : (FONT_XLARGE.equals(font) ? FONT_XLARGE : FONT_NORMAL);
-        prefs.edit().putString(KEY_FONT, f).apply();
+        if (FONT_LARGE.equals(font) || FONT_XLARGE.equals(font) || FONT_NORMAL.equals(font)) {
+            // 保留旧版档位的精确缩放，便于旧配置升级后保持原字号。
+            prefs.edit().remove(KEY_FONT_SIZE_SP).remove(KEY_LEGACY_FONT_SCALE_PERCENT)
+                    .putString(KEY_FONT, font).apply();
+        } else {
+            setFontSizeSp(
+                    Math.round(FONT_SIZE_DEFAULT_SP * parseLegacyFontScalePercent(font) / 100f));
+        }
+    }
+
+    private static int parseLegacyFontScalePercent(String value) {
+        if (value == null || value.trim().isEmpty()) return 100;
+        try {
+            float raw = Float.parseFloat(value.trim());
+            if (raw <= 0f) return 100;
+            // 兼容 "1.25" 和 "125" 两种数字写法。
+            int percent = raw <= 3f ? Math.round(raw * 100f) : Math.round(raw);
+            return Math.max(50, Math.min(250, percent));
+        } catch (NumberFormatException ignored) {
+            return 100;
+        }
+    }
+
+    private static int clampFontSizeSp(int sizeSp) {
+        return Math.max(FONT_SIZE_MIN_SP, Math.min(FONT_SIZE_MAX_SP, sizeSp));
     }
 
     public int pictureMode() {

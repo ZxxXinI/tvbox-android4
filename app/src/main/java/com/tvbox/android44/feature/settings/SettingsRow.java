@@ -20,6 +20,9 @@ public final class SettingsRow extends LinearLayout {
     private final TextView value;
     private final TextView indicator;
     private SwitchCompat toggle;
+    private TextView decrement;
+    private TextView increment;
+    private boolean stepper;
 
     public SettingsRow(Context context, AttributeSet attrs) {
         super(context, attrs);
@@ -86,6 +89,69 @@ public final class SettingsRow extends LinearLayout {
         setValue(getResources().getText(checked ? R.string.enabled : R.string.disabled));
     }
 
+    /**
+     * Turn this row into a two-stop stepper between the label and its value.
+     * The row delegates focus to its two buttons so both touch and D-pad users
+     * can explicitly select +/- without relying on a center-click dialog.
+     */
+    public void setStepper(CharSequence text, OnClickListener onDecrement, OnClickListener onIncrement) {
+        if (decrement == null) {
+            decrement = stepperButton(R.id.settings_font_minus, R.string.font_size_minus,
+                    R.string.font_size_decrease);
+            increment = stepperButton(R.id.settings_font_plus, R.string.font_size_plus,
+                    R.string.font_size_increase);
+            LayoutParams minusLayout = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            minusLayout.rightMargin = dp(4);
+            addView(decrement, 1, minusLayout);
+            LayoutParams plusLayout = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+            plusLayout.leftMargin = dp(4);
+            addView(increment, 3, plusLayout);
+        }
+        decrement.setOnClickListener(onDecrement);
+        increment.setOnClickListener(onIncrement);
+        stepper = true;
+        setFocusable(false);
+        setClickable(false);
+        indicator.setVisibility(GONE);
+        value.setDuplicateParentStateEnabled(false);
+        value.setTextColor(getResources().getColor(R.color.text_primary));
+        value.setGravity(Gravity.CENTER);
+        LayoutParams valueLayout = (LayoutParams) value.getLayoutParams();
+        valueLayout.width = 0;
+        valueLayout.weight = 0.55f;
+        valueLayout.leftMargin = dp(4);
+        valueLayout.rightMargin = dp(4);
+        value.setTextSize(16);
+        setValue(text);
+    }
+
+    /** Enable or dim the +/- controls at the configured range boundaries. */
+    public void setStepperEnabled(boolean canDecrease, boolean canIncrease) {
+        if (decrement == null || increment == null) return;
+        decrement.setEnabled(canDecrease);
+        increment.setEnabled(canIncrease);
+        decrement.setAlpha(canDecrease ? 1f : 0.42f);
+        increment.setAlpha(canIncrease ? 1f : 0.42f);
+        updateStepperAccessibility();
+    }
+
+    /** Focus the first usable stepper button; used by settings keyboard navigation. */
+    public boolean focusPrimaryControl() {
+        if (!isShown()) return false;
+        if (stepper) {
+            if (decrement != null && decrement.isShown() && decrement.isEnabled()
+                    && decrement.requestFocus()) return true;
+            if (increment != null && increment.isShown() && increment.isEnabled()
+                    && increment.requestFocus()) return true;
+        }
+        return isEnabled() && requestFocus();
+    }
+
+    public boolean hasStepperFocus() {
+        return stepper && (decrement != null && decrement.hasFocus()
+                || increment != null && increment.hasFocus());
+    }
+
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
         if (toggle != null) {
@@ -98,6 +164,34 @@ public final class SettingsRow extends LinearLayout {
     private void updateAccessibility() {
         setContentDescription(TextUtils.isEmpty(value.getText()) ? label.getText()
                 : label.getText() + " · " + value.getText());
+        updateStepperAccessibility();
+    }
+
+    private void updateStepperAccessibility() {
+        if (decrement == null || increment == null) return;
+        String current = TextUtils.isEmpty(value.getText()) ? "" : value.getText().toString();
+        if (!current.isEmpty()) current = " · " + getResources().getString(R.string.font_size_current, current);
+        decrement.setContentDescription(getResources().getString(R.string.font_size_decrease) + current);
+        increment.setContentDescription(getResources().getString(R.string.font_size_increase) + current);
+    }
+
+    private TextView stepperButton(int id, int glyphRes, int descriptionRes) {
+        TextView button = new TextView(getContext());
+        button.setId(id);
+        button.setText(glyphRes);
+        button.setTextSize(22);
+        button.setGravity(Gravity.CENTER);
+        button.setIncludeFontPadding(false);
+        button.setTextColor(androidx.appcompat.content.res.AppCompatResources.getColorStateList(
+                getContext(), R.color.font_step_text));
+        button.setBackgroundResource(R.drawable.bg_font_step);
+        button.setMinWidth(dp(40));
+        button.setMinHeight(dp(40));
+        button.setPadding(dp(8), 0, dp(8), 0);
+        button.setFocusable(true);
+        button.setClickable(true);
+        button.setContentDescription(getResources().getString(descriptionRes));
+        return button;
     }
 
     private TextView text(Context context, int size, int color) {

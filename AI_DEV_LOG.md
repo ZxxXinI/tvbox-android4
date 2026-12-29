@@ -980,3 +980,31 @@
 - GitHub、Gitee 的 v0.0.14 发行版已公开，两端源码标签指向相同内容树，保留各自历史和 v0.0.13 发行版。
 - 两端五项附件逐一匿名完整下载并通过 SHA-256 核验；GitHub 直链、加速下载和 Gitee 备用地址均指向同一已签名 APK。
 - 同步根目录 `update.json` 与公开发行附件，通告版本码 14；保留不强制安装。详见 [发布记录](docs/47-v0.0.14发布记录.md)。
+
+### 2026-12-27 10:49 修复 OTA 安装器兼容问题
+
+- ADB 对照确认 API 28 设备的系统安装器不会匹配 `application/vnd.android-package-archive`，但对正确类型 `application/vnd.android.package-archive` 匹配安装和打开两种请求。`AppConstants.java` 与 `UpdateRepository.java` 统一 APK MIME 用于安装和保存；增加定向 `ACTION_VIEW` 兜底及 FileProvider 的 `ClipData` 读取授权，保留旧系统分支。
+- `SettingsFragment.java` 使用统一启动流程，保留安装授权检查、拒绝提示和保存已校验安装包。`UpdateRepositoryTest.java` 增加只支持 `ACTION_VIEW` 的安装器、第三方及系统文件管理器排除、权限拒绝时不重试的回归。
+- API 16、19、28 的 OTA 定向回归共 58 项通过；Release 构建及 Lint 通过（0 错误、76 警告）。本地测试 APK 为 v0.0.14/code14，沿用公开发行证书，签名按 API 16 校验通过，SHA-256 `318abae9e9f0d96a424813544fadad0718adf1f3581902f8e6b75f490c4e81f2`。ADB 仅验证安装请求匹配，未覆盖安装或修改设备权限。
+- 详见 [OTA 安装器与保存安装包回退](docs/23-OTA安装器与保存安装包回退.md)。本次仅修复兼容版，不修改字号、主项目、公开发行及 OTA 清单。
+
+### 2026-12-27 11:45 设置字号改为实际 sp 与加减按钮
+
+- 用户要求设置中的字体大小可见且可自行增减，随后明确不要显示百分比、改为实际字号并允许连续加减。`SettingsRepository.java` 改用 `font_size_sp`，默认 `16sp`、步进 `1sp`、范围 `8–40sp`，并兼容旧版「大 / 超大」及本次未提交测试版的百分比偏好。
+- `SettingsRow.java`、`SettingsFragment.java`、`SettingsTvWorkspace.java` 将字号行改为 `− / 16sp / +` 双按钮，点击后写入并重建 Activity 全局生效；`FontScale.java` 读取实际字号缩放。保留分类设置下左右/上下遥控器导航，边界时焦点转到仍可用的按钮或分类栏。
+- 移除旧 `font_label / font_large / font_xlarge / font_normal` 未使用资源，新增实际字号与按钮描述资源。旧三档缩放 `1.00 / 1.18 / 1.36` 保持兼容。
+- 167 项 API 16、19、28 定向回归通过；Release 构建与 Lint 通过（0 错误、75 警告）。APK 仍为 `v0.0.14/code14`、minSdk 16，原发行证书及 v1/v2 签名有效，SHA-256 `2c955068b6d4dae3950f6f0b9e3379b2c146df84b4e234a9b1f6edac423b32a8`。
+- `emulator-5554` 实际界面确认默认显示 `16sp`、`−`、`+`，点击 `+` 变为 `17sp`、点击 `−` 恢复 `16sp`；期间设备发生并发页面切换，未把连续点击当作独立设备验收，测试后已恢复 `16sp`。详见 [设置字号加减调整](docs/48-设置字号加减调整.md)。未提交、推送或发布。
+
+### 2026-12-27 12:08 各页面跟随全局字号
+
+- 按要求使用 DeepSeek V4.1 Flash 子代理先排查页面字号链路；发现 `PlayerActivity` 直接继承 `AppCompatActivity`，绕过 `BaseActivity` 的 `FontScale.wrap`，而电视、平台直播、搜索、历史和详情页的 XML 文字均为 `sp` 并已能随配置缩放。
+- `PlayerActivity.java` 改为继承 `BaseActivity`，复用 `isActivityDestroyed()`；播放页标题、时钟、提示、错误文案、倍速/选集控制以及 `PlayerOptionsDialog` 全部纳入统一字号。
+- 大字号可操作性调整：`fragment_search_tv.xml` 首排按钮改为最小高度加自适应高度；`activity_live_tv.xml` 提示允许三行；`layout_live_header.xml` 右侧源按钮弹性宽度并省略；`activity_platform_live.xml` 底部操作栏加入横向滚动。
+- 新增 `FontScalePagesTest`：在 API 16、19、28 下检查全部页面 Activity 继承 `BaseActivity`、目标布局 `TextView` 在 `16sp`/`32sp` 间按 2 倍缩放，并验证大字号自适应控件结构。与字号及播放/直播/搜索/历史/OTA 相关定向回归共 321 项通过。
+- Release 构建与 Lint 通过（0 错误、75 警告）。APK 保持 `v0.0.14/code14`、minSdk 16、原发行证书及 v1/v2 签名有效，SHA-256 `43a32891c0c85012b349f732ecd54dcf9692570a254eb19edc82911eb289d98b`。本轮未逐页在模拟器/实体电视手动验收；详见 [各页面全局字号跟随](docs/49-各页面全局字号跟随.md)。未提交、推送或发布。
+
+### 2026-12-29 09:17 准备 v0.0.15
+
+- `app/build.gradle` 将版本号和版本码同步提升至 `0.0.15` / `15`。`README.md`、`CHANGELOG.md` 与 [发布记录](docs/50-v0.0.15发布记录.md) 汇总字号和 OTA 安装器修复，说明旧版安装器报错时用新版 APK 覆盖安装。
+- 321 项定向回归和 19 项发布脚本测试通过；未复跑全量或在实体电视上完成 OTA 安装。

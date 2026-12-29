@@ -7,6 +7,12 @@
     <string name="settings_playback_clock">点播右上角时钟</string>
     <string name="settings_playback_progress">点播底部进度线</string>
     <string name="settings_shortcut_hints">数字快捷键提示</string>
+    <string name="font_size_sp">%1$dsp</string>
+    <string name="font_size_decrease">减小字号</string>
+    <string name="font_size_increase">增大字号</string>
+    <string name="font_size_minus" translatable="false">−</string>
+    <string name="font_size_plus" translatable="false">+</string>
+    <string name="font_size_current">当前 %1$s</string>
     <string name="settings_douban_hot">豆瓣热播</string>
     <string name="platform_room_search">搜索房间</string>
     <string name="platform_room_search_active">搜索房间 · %1$s</string>

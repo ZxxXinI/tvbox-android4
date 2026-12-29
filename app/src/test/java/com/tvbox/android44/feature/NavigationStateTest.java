@@ -736,6 +736,61 @@ public class NavigationStateTest {
                 controller.get().getResources().getConfiguration().fontScale, 0.001f);
     }
 
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w960dp-h540dp-land")
+    public void fontSizeButtonsAdjustScaleAndPersistNormalDefault() throws Exception {
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        SettingsRepository settings = TvBoxApp.get().settings();
+        assertEquals(16, settings.fontSizeSp());
+
+        View minus = activity.findViewById(R.id.settings_font_minus);
+        View plus = activity.findViewById(R.id.settings_font_plus);
+        assertNotNull(minus);
+        assertNotNull(plus);
+        assertTrue(minus.isFocusable());
+        assertTrue(plus.isFocusable());
+        assertTrue(minus.requestFocus());
+        plus.performClick();
+        assertEquals(17, settings.fontSizeSp());
+        assertTrue(activity.findViewById(R.id.settings_font).getContentDescription().toString().contains("17sp"));
+    }
+
+    @Test @Config(sdk = {16, 28}, qualifiers = "w960dp-h540dp-land")
+    public void fontSizeStepperLimitsKeepRemoteFocusReachable() {
+        SettingsRepository settings = TvBoxApp.get().settings();
+        settings.setFontSizeSp(SettingsRepository.FONT_SIZE_MIN_SP);
+        rebuildActivity();
+        MainActivity activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+
+        View minus = activity.findViewById(R.id.settings_font_minus);
+        View plus = activity.findViewById(R.id.settings_font_plus);
+        assertFalse(minus.isEnabled());
+        assertTrue(plus.isEnabled());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_plus);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_appearance);
+
+        settings.setFontSizeSp(SettingsRepository.FONT_SIZE_MAX_SP);
+        rebuildActivity();
+        activity = controller.get();
+        activity.selectTab(MainActivity.Tab.SETTINGS, true);
+        activity.getSupportFragmentManager().executePendingTransactions();
+        assertTrue(activity.findViewById(R.id.settings_font_minus).isEnabled());
+        assertFalse(activity.findViewById(R.id.settings_font_plus).isEnabled());
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_minus);
+        direction(KeyEvent.KEYCODE_DPAD_RIGHT, R.id.settings_font_minus);
+        direction(KeyEvent.KEYCODE_DPAD_LEFT, R.id.settings_category_appearance);
+    }
+
+    private void rebuildActivity() {
+        Bundle saved = new Bundle();
+        controller.saveInstanceState(saved).pause().stop().destroy();
+        controller = Robolectric.buildActivity(MainActivity.class)
+                .create(saved).start().resume().postResume().visible();
+    }
+
     @Test @Config(sdk = {16, 19, 23, 28})
     public void settingsOnlyKeepsQrConfigurationAndManagementEntries() {
         controller.get().selectTab(MainActivity.Tab.SETTINGS, true);
@@ -791,11 +846,11 @@ public class NavigationStateTest {
                 .findFragmentByTag("SETTINGS").getView();
         assertNotNull(settings);
 
-        assertTrue(settings.findViewById(R.id.settings_font).requestFocus());
+        assertTrue(settings.findViewById(R.id.settings_font_minus).requestFocus());
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.settings_back_home);
         direction(KeyEvent.KEYCODE_DPAD_UP, R.id.nav_settings);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_back_home);
-        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font);
+        direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_font_minus);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_shortcut_hints);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_auto_line);
         direction(KeyEvent.KEYCODE_DPAD_DOWN, R.id.settings_intro_skip);

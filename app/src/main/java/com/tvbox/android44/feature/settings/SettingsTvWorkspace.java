@@ -77,6 +77,7 @@ final class SettingsTvWorkspace {
     int entry() { return CATEGORY_IDS[selected]; }
 
     void revealRow(int id) {
+        id = SettingsFragment.navigationRowId(id);
         for (int i = 0; i < ROWS.length; i++) {
             if (indexOf(ROWS[i], id) >= 0) {
                 show(i);
@@ -107,11 +108,18 @@ final class SettingsTvWorkspace {
             else if (key == KeyEvent.KEYCODE_DPAD_DOWN && cat + 1 < categories.length) focus(CATEGORY_IDS[cat + 1]);
             return true;
         }
-        int row = indexOf(ROWS[selected], id);
+        int rowId = SettingsFragment.navigationRowId(id);
+        int row = indexOf(ROWS[selected], rowId);
         if (row < 0) return false;
         if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
-            lastRow[selected] = id;
+            if (id == R.id.settings_font_plus) {
+                if (focus(R.id.settings_font_minus)) return true;
+            }
+            lastRow[selected] = rowId;
             focus(entry());
+        } else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (id == R.id.settings_font_minus) focus(R.id.settings_font_plus);
+            return true;
         } else if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
             int step = key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1;
             for (int i = row + step; i >= 0 && i < ROWS[selected].length; i += step) {
@@ -129,6 +137,9 @@ final class SettingsTvWorkspace {
     private boolean focus(int id) {
         if (id == 0) return false;
         View view = root.findViewById(id);
+        if (id == R.id.settings_font && view instanceof SettingsRow) {
+            return ((SettingsRow) view).focusPrimaryControl();
+        }
         return view != null && view.isShown() && view.isEnabled() && view.requestFocus();
     }
 
