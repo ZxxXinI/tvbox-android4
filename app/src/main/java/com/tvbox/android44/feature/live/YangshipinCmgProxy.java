@@ -279,9 +279,13 @@ public final class YangshipinCmgProxy {
             else continue;
             int nal = sc + 3;
             if (nal + 3 >= n) break;
-            if ((ts[nal] & 0x1f) == 7 && (ts[nal + 1] & 0xff) == 0x64) {
+            if ((ts[nal] & 0x1f) == 7) {
                 int constraint = ts[nal + 2] & 0xff;
-                return constraint == 0x00;
+                // Plain channels come in several H.264 profiles: High 0x64 with constraint 0x00
+                // (CCTV6/新疆/天津/CETV1: 67640029 / 67640028) or Main 0x4d with 0x40
+                // (吉林卫视: 674d4028). CMG-encrypted streams carry the "live video decode"
+                // marker in the low two bits (0x01..0x02, e.g. 67640129); plain streams have 0.
+                return (constraint & 0x03) == 0;
             }
         }
         return false;
