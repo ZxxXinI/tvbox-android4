@@ -393,7 +393,16 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 closeEpgPanel();
                 return true;
             }
-            return false;   // 上下键：交给节目单 RecyclerView 自己滚动
+            if (down && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                // RecyclerView has no focusable children here, so scroll it ourselves.
+                int dy = (int) (70 * getResources().getDisplayMetrics().density);
+                epgList.scrollBy(0, key == KeyEvent.KEYCODE_DPAD_UP ? -dy : dy);
+                return true;
+            }
+            if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
+                return true;   // no catchup in this PoC
+            }
+            return false;
         }
         switch (key) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
@@ -532,6 +541,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         epgColumn.setVisibility(View.VISIBLE);
         epgToggle.setText("节\n目\n单\n‹");
         setChannelPanelWeight(2.55f);
+        EpgStore.ensureLoaded(getApplicationContext(), epgRefresh);
         updateEpgPanelForFocusedChannel();
         epgList.requestFocus();
     }
@@ -581,7 +591,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             return;
         }
         epgStatus.setText(name + " · 节目单");
-        epgAdapter.setItems(EpgStore.programmes(name));
+        epgAdapter.setItems(EpgStore.programmesToday(name));
         int cur = epgAdapter.currentIndex();
         if (cur >= 0) epgList.scrollToPosition(cur);
     }

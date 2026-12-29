@@ -110,29 +110,79 @@ public final class EpgStore {
         return null;
     }
 
+    private static long loadedAt;
+    private static int loadedDay;
+
+    private static int dayKey(long ms) {
+        return Integer.parseInt(new SimpleDateFormat("yyyyMMdd", Locale.US).format(new java.util.Date(ms)));
+    }
+
+    private static long dayStart(long ms) {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        c.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        c.set(java.util.Calendar.MINUTE, 0);
+        c.set(java.util.Calendar.SECOND, 0);
+        c.set(java.util.Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+
+    /** 仅当天（本地自然日 00:00–24:00）的节目；节目单列表只显示当天，不显示历史/次日。 */
+    public static List<Programme> programmesToday(String name) {
+        List<Programme> all = programmes(name);
+        if (all == null) return null;
+        long start = dayStart(System.currentTimeMillis());
+        long end = start + 24L * 60L * 60L * 1000L;
+        List<Programme> out = new ArrayList<Programme>();
+        for (Programme p : all) {
+            if (p.stop > start && p.start < end) out.add(p);
+        }
+        return out;
+    }
+
+    /** 缓存有效 = 12 小时内 且 是今天写的（跨天后昨天的缓存作废，会重新下载）。 */
+    private static boolean cacheFresh(File file) {
+        if (!file.exists()) return false;
+        long now = System.currentTimeMillis();
+        long age = now - file.lastModified();
+        return age >= 0 && age < CACHE_TTL_MS && dayKey(file.lastModified()) == dayKey(now);
+    }
+
     /**
-     * 确保 EPG 已加载：已加载则立即回调；否则后台线程加载（缓存优先，过期再下载），
-     * 完成后在主线程回调 onUpdate。
+     * 确保 EPG 已加载并保持「当天」新鲜：
+     * - 未加载：后台线程加载（当天有效缓存优先，否则下载），完成后主线程回调；
+     * - 已加载但已跨天（loadedDay != 今天）：后台重新加载（缓存优先，否则下载），完成后回调；
+     * - 已加载且当天：立即回调。
      */
     public static void ensureLoaded(final Context context, final Runnable onUpdate) {
         final Handler main = new Handler(Looper.getMainLooper());
+        final Context app = context.getApplicationContext();
         synchronized (LOCK) {
             if (channels != null) {
-                if (onUpdate != null) main.post(onUpdate);
-                return;
+                boolean stale = loadedDay != dayKey(System.currentTimeMillis());
+                if (!stale) {
+                    if (onUpdate != null) main.post(onUpdate);
+                    return;
+                }
+                if (onUpdate != null) {
+                    pending.add(onUpdate);
+                    main.post(onUpdate);
+                }
+                if (loading) return;
+                loading = true;
+            } else {
+                if (onUpdate != null) pending.add(onUpdate);
+                if (loading) return;
+                loading = true;
             }
-            if (onUpdate != null) pending.add(onUpdate);
-            if (loading) return;
-            loading = true;
         }
-        final Context app = context.getApplicationContext();
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
                 Map<String, List<Programme>> data = null;
                 File file = new File(app.getFilesDir(), CACHE_NAME);
                 try {
-                    if (file.exists() && System.currentTimeMillis() - file.lastModified() < CACHE_TTL_MS) {
+                    if (cacheFresh(file)) {
                         data = parseFile(file);
                     }
                     if (data == null) {
@@ -151,13 +201,17 @@ public final class EpgStore {
                 }
                 List<Runnable> callbacks;
                 synchronized (LOCK) {
-                    if (data != null) channels = data;
+                    if (data != null) {
+                        channels = data;
+                        loadedAt = System.currentTimeMillis();
+                        loadedDay = dayKey(loadedAt);
+                    }
                     loading = false;
                     callbacks = new ArrayList<Runnable>(pending);
                     pending.clear();
                 }
                 Log.i(TAG, "EPG loaded=" + (channels != null) + " channels="
-                        + (channels == null ? 0 : channels.size()));
+                        + (channels == null ? 0 : channels.size()) + " day=" + loadedDay);
                 for (Runnable r : callbacks) main.post(r);
             }
         }, "ysp-epg");
