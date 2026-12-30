@@ -1181,7 +1181,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
     }
 
     private void seekBy(long delta) {
-        if (player == null || player.getDuration() <= 0) {
+        if (player == null || !player.isCurrentMediaItemSeekable() || player.getDuration() <= 0) {
             return;
         }
         long target = Math.max(0, Math.min(player.getCurrentPosition() + delta,
@@ -1249,21 +1249,22 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
             case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (!controller.isShown() || controller.isSeekFocused()) {
+                    seekBy(code == KeyEvent.KEYCODE_DPAD_LEFT
+                            ? -AppConstants.SEEK_STEP_MS : AppConstants.SEEK_STEP_MS);
+                    if (controller.isShown()) controller.scheduleHide();
+                } else {
+                    controller.moveFocus(code == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT : View.FOCUS_RIGHT);
+                }
+                return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
                 if (!controller.isShown()) {
                     controller.show();
                     controller.focusPlayToggle();
-                } else if (controller.isSeekFocused()
-                        && (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                    seekBy(code == KeyEvent.KEYCODE_DPAD_LEFT
-                            ? -AppConstants.SEEK_STEP_MS : AppConstants.SEEK_STEP_MS);
-                    controller.scheduleHide();
+                    if (code == KeyEvent.KEYCODE_DPAD_UP) controller.moveFocus(View.FOCUS_UP);
                 } else {
-                    int direction = code == KeyEvent.KEYCODE_DPAD_LEFT ? View.FOCUS_LEFT
-                            : code == KeyEvent.KEYCODE_DPAD_RIGHT ? View.FOCUS_RIGHT
-                            : code == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN;
-                    controller.moveFocus(direction);
+                    controller.moveFocus(code == KeyEvent.KEYCODE_DPAD_UP ? View.FOCUS_UP : View.FOCUS_DOWN);
                 }
                 return true;
             case KeyEvent.KEYCODE_1:
@@ -1512,18 +1513,17 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
 
     // ===== 提示 =====
 
+    private final Runnable dismissHint = this::hideHint;
+
     private void showHint(String text) {
         hint.setText(text);
         hint.setVisibility(View.VISIBLE);
-        handler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                hint.setVisibility(View.GONE);
-            }
-        }, 2500);
+        handler.removeCallbacks(dismissHint);
+        handler.postDelayed(dismissHint, 2500);
     }
 
     private void hideHint() {
+        handler.removeCallbacks(dismissHint);
         hint.setVisibility(View.GONE);
     }
 

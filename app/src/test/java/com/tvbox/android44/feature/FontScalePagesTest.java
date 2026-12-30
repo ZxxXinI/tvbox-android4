@@ -99,7 +99,8 @@ public class FontScalePagesTest {
         View search = LayoutInflater.from(scaled)
                 .inflate(R.layout.fragment_search_tv, null, false);
         View searchPhone = search.findViewById(R.id.search_phone);
-        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, searchPhone.getLayoutParams().height);
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, searchPhone.getLayoutParams().height);
+        assertEquals(ViewGroup.LayoutParams.WRAP_CONTENT, ((View) searchPhone.getParent()).getLayoutParams().height);
         int minimum = Math.round(50f * scaled.getResources().getDisplayMetrics().density);
         assertTrue(searchPhone.getMinimumHeight() >= minimum);
 

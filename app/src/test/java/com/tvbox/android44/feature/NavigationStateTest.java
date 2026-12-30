@@ -976,6 +976,35 @@ public class NavigationStateTest {
         assertNotNull(input.onCreateInputConnection(new android.view.inputmethod.EditorInfo()));
     }
 
+    @Test @Config(sdk = {16, 19, 28}, qualifiers = "w640dp-h360dp-land-television-notouch")
+    public void searchActionsShareBoundsAndFitTheQrLabelAtLargeFont() {
+        float normalTextSize = assertAlignedSearchActions(showSearchPage());
+        TvBoxApp.get().settings().setFontSizeSp(40);
+        rebuildActivity();
+        assertTrue(assertAlignedSearchActions(showSearchPage()) > normalTextSize);
+    }
+
+    private float assertAlignedSearchActions(MainActivity activity) {
+        android.widget.TextView qr = activity.findViewById(R.id.search_phone);
+        assertNotNull(qr.getCompoundDrawables()[1]);
+        assertTrue(qr.getText().toString().contains(activity.getString(R.string.search_phone_menu_shortcut)));
+        android.widget.LinearLayout actions = (android.widget.LinearLayout) qr.getParent();
+        int width = Math.round(270 * activity.getResources().getDisplayMetrics().density);
+        actions.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        int height = actions.getMeasuredHeight();
+        actions.layout(0, 0, width, height);
+        for (int i = 0; i < actions.getChildCount(); i++) {
+            View button = actions.getChildAt(i);
+            assertEquals("top of button " + i, 0, button.getTop());
+            assertEquals("bottom of button " + i, height, button.getBottom());
+            assertTrue("width of button " + i, Math.abs(button.getWidth() - qr.getWidth()) <= 1);
+        }
+        assertTrue(qr.getLayout().getHeight() <= qr.getHeight()
+                - qr.getCompoundPaddingTop() - qr.getCompoundPaddingBottom());
+        return qr.getTextSize();
+    }
+
     @Test @Config(sdk = {16, 28}, qualifiers = "w640dp-h360dp-land-television-notouch")
     public void tvSearchKeyboardEditsAtCaretAndSelectsVerticalSuggestions() throws Exception {
         List<String> searches = Collections.synchronizedList(new ArrayList<>());
