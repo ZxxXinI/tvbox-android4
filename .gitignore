@@ -11,3 +11,4 @@ dist/*.apk
 __pycache__/
 dist/release-validation/
 dist/release-v*/
+test-signing.init.gradle
