@@ -73,7 +73,7 @@ public class PlayerFlowTest {
         final ExoPlayer proxy = (ExoPlayer) Proxy.newProxyInstance(ExoPlayer.class.getClassLoader(), new Class[]{ExoPlayer.class}, this);
         int state = Player.STATE_BUFFERING, prepared, released;
         long position, duration = 100000;
-        boolean playWhenReady;
+        boolean playWhenReady, seekable = true;
         PlaybackParameters parameters = PlaybackParameters.DEFAULT;
         final List<MediaSource> sources = new ArrayList<>();
         void state(int next) {
@@ -90,7 +90,7 @@ public class PlayerFlowTest {
                 case "isPlaying": return playWhenReady && state == Player.STATE_READY;
                 case "getCurrentPosition": case "getBufferedPosition": return position;
                 case "getDuration": case "getContentDuration": return duration;
-                case "isCurrentWindowSeekable": case "isCurrentMediaItemSeekable": return true;
+                case "isCurrentWindowSeekable": case "isCurrentMediaItemSeekable": return seekable;
                 case "getCurrentTimeline": return Timeline.EMPTY;
                 case "getAvailableCommands": return Player.Commands.EMPTY;
                 case "getCurrentTracks": return Tracks.EMPTY;
@@ -267,7 +267,7 @@ public class PlayerFlowTest {
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
-    public void onlyTheFocusedProgressBarSeeksByTenSeconds() throws Exception {
+    public void visibleControlsSeekOnlyWhenProgressBarIsFocused() throws Exception {
         TestPlayerActivity player = player(); FakePlayer first = player.current();
         first.position = 25000;
         press(player, KeyEvent.KEYCODE_DPAD_UP);
@@ -283,14 +283,48 @@ public class PlayerFlowTest {
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
-    public void directionReopensHiddenControlsWithoutSeeking() throws Exception {
+    public void hiddenControlsSeekImmediatelyAndUpOpensProgressBar() throws Exception {
         TestPlayerActivity player = player(); FakePlayer first = player.current(); first.position = 25000;
-        ((PlayerControllerView) ReflectionHelpers.getField(player, "controller")).hide();
-        assertEquals(View.GONE, player.findViewById(R.id.player_controller).getVisibility());
+        first.state(Player.STATE_READY);
+        PlayerControllerView controls = ReflectionHelpers.getField(player, "controller");
+        controls.hide();
         press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
-        assertEquals(View.VISIBLE, player.findViewById(R.id.player_controller).getVisibility());
+        assertEquals(35000, first.position);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500));
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertEquals(45000, first.position);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500));
+        press(player, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertEquals(35000, first.position);
+        assertFalse(controls.isShown());
+        android.widget.TextView hint = player.findViewById(R.id.player_hint);
+        assertEquals(View.VISIBLE, hint.getVisibility());
+        assertEquals(player.getString(R.string.player_seek_backward, 10), hint.getText().toString());
+        assertTrue(first.playWhenReady);
+        press(player, KeyEvent.KEYCODE_DPAD_UP);
+        assertTrue(controls.isSeekFocused());
+        press(player, KeyEvent.KEYCODE_DPAD_DOWN);
         assertTrue(player.findViewById(R.id.player_toggle).hasFocus());
-        assertEquals(25000, first.position); assertTrue(first.playWhenReady);
+        assertEquals(35000, first.position);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2500));
+        assertEquals(View.GONE, hint.getVisibility());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void quickSeekRespectsVideoBoundsAndSkipsUnseekableStreams() throws Exception {
+        TestPlayerActivity player = player(); FakePlayer first = player.current();
+        PlayerControllerView controls = ReflectionHelpers.getField(player, "controller");
+        controls.hide();
+        first.position = 4000;
+        press(player, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertEquals(0, first.position);
+        first.position = first.duration - 1000;
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertEquals(first.duration - 500, first.position);
+        first.seekable = false;
+        press(player, KeyEvent.KEYCODE_DPAD_LEFT);
+        assertEquals(first.duration - 500, first.position);
+        assertFalse(controls.isShown());
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
