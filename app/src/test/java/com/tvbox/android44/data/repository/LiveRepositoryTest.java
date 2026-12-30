@@ -108,38 +108,30 @@ public class LiveRepositoryTest {
         assertEquals("New", name(result.get(0)));
     }
 
-    @Test public void validDefaultPrimaryDoesNotRequestBackup() throws Exception {
-        DefaultFeedClient client = useDefault("Primary", "Backup", false);
-        assertEquals("Primary", name(load(false).get(0)));
-        assertEquals(Collections.singletonList(BuildConfig.IPTV_SOURCE_URL), client.requests);
-        assertEquals(Collections.singletonList(12_000L), client.timeouts);
-    }
-
-    @Test public void defaultPrimaryFailureUsesBackupAndReusesItWithinSession() throws Exception {
-        DefaultFeedClient client = useDefault(null, "Backup", false);
-        assertEquals("Backup", name(load(false).get(0)));
-        assertEquals("Backup", name(load(false).get(0)));
-        assertDefaultRequestOrder(client);
-    }
-
-    @Test public void emptyPrimaryUsesBackupWithoutMergingAndRefreshRetriesPrimary() throws Exception {
-        DefaultFeedClient client = useDefault("", "Backup", false);
+    @Test public void builtInDefaultLoadsYangshipinChannelsWithoutNetwork() throws Exception {
+        TvBoxApp app = TvBoxApp.get();
+        app.settings().setIptvUrl("");
+        DefaultFeedClient client = new DefaultFeedClient(null, null);
+        repository = new LiveRepository(app.executors().network(), app.settings(), file, () -> now, client);
         List<LiveChannelGroup> groups = load(false).get(0).data();
-        assertEquals(1, groups.size());
-        assertEquals("Backup", groups.get(0).channels.get(0).name);
-        assertDefaultRequestOrder(client);
-        client.primary = "Primary recovered";
-        assertEquals("Primary recovered", name(load(true).get(0)));
-        assertEquals(BuildConfig.IPTV_SOURCE_URL, client.requests.get(2));
-        assertEquals(3, client.requests.size());
+        assertEquals(2, groups.size());
+        assertEquals("央视频道", groups.get(0).name);
+        assertEquals("卫视频道", groups.get(1).name);
+        assertEquals("CCTV1", groups.get(0).channels.get(0).name);
+        assertEquals(56, groups.get(0).channels.size() + groups.get(1).channels.size());
+        assertTrue(client.requests.isEmpty());
     }
 
-    @Test public void bothDefaultFeedsFailOnce() throws Exception {
-        DefaultFeedClient client = useDefault(null, "", false);
-        List<Result<List<LiveChannelGroup>>> results = load(false);
-        assertEquals(1, results.size());
-        assertTrue(results.get(0).isFailure());
-        assertDefaultRequestOrder(client);
+    @Test public void legacyHttpDefaultsResolveToTheBuiltInSource() throws Exception {
+        TvBoxApp app = TvBoxApp.get();
+        SettingsRepository settings = app.settings();
+        for (String legacy : new String[]{
+                "http://120.46.147.127/tvbox/result.txt",
+                "http://20.205.10.127:8787/tvbox/result.txt"}) {
+            app.getSharedPreferences("settings", 0).edit().putString("iptv_url", legacy).apply();
+            assertEquals("ysp://live", settings.iptvUrl());
+            assertFalse(settings.hasCustomIptvUrl());
+        }
     }
 
     @Test public void customFailureNeverRequestsEitherDefaultAddress() throws Exception {
@@ -152,10 +144,10 @@ public class LiveRepositoryTest {
         TvBoxApp app = TvBoxApp.get();
         SettingsRepository settings = app.settings();
         app.getSharedPreferences("settings", 0).edit()
-                .putString("iptv_url", BuildConfig.IPTV_FALLBACK_URL).apply();
+                .putString("iptv_url", "http://120.46.147.127/tvbox/result.txt").apply();
         assertEquals(BuildConfig.IPTV_SOURCE_URL, settings.iptvUrl());
         assertFalse(settings.hasCustomIptvUrl());
-        assertEquals(BuildConfig.IPTV_FALLBACK_URL, SettingsRepository.iptvLineHistoryKey(settings.iptvUrl()));
+        assertEquals(BuildConfig.IPTV_SOURCE_URL, SettingsRepository.iptvLineHistoryKey(settings.iptvUrl()));
 
         settings.setIptvUrl(subscription);
         assertEquals(subscription, settings.iptvUrl());

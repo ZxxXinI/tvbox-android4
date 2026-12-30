@@ -14,7 +14,7 @@ def injectedProp = { String name, String defaultValue ->
     return localProps.getProperty(name, defaultValue)
 }
 
-def defaultOtaManifest = ''   // PoC: no upstream OTA prompts in the Yangshipin test build
+def defaultOtaManifest = 'https://github.com/ZxxXinI/tvbox-android4/releases/latest/download/update.json'
 def otaManifest = injectedProp('TVBOX_OTA_MANIFEST_URL', defaultOtaManifest)
 
 android {
@@ -22,7 +22,7 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.tvbox.android44.ysp"
+        applicationId "com.tvbox.android44"
         minSdk 16          // Android 4.1 / API 16 compatibility baseline
         targetSdk 28       // 侧载版基线
         versionCode injectedProp('TVBOX_VERSION_CODE', '15').toInteger()
@@ -35,7 +35,7 @@ android {
         buildConfigField "String", "OTA_FALLBACK_MANIFEST_URL", groovy.json.JsonOutput.toJson(
                 otaManifest == defaultOtaManifest ? 'https://gitee.com/zhen-xin/tvbox-android4/raw/main/update.json' : '')
         buildConfigField "boolean", "SOURCE_CATALOG_SYNC", injectedProp('TVBOX_SOURCE_CATALOG_SYNC', 'true').toBoolean().toString()
-        // PoC default: built-in Yangshipin live source (in-APK native signer + CMG decrypt); old HTTP IPTV feeds disabled by default
+        // Default live source: built-in Yangshipin (in-APK native signer + CMG decrypt). Old HTTP IPTV feeds remain available as custom subscriptions.
         buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'ysp://live'))
         buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('')
     }
