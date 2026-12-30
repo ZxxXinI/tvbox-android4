@@ -978,7 +978,7 @@ public class SettingsFragment extends Fragment {
                     @Override
                     public void onSubmit(String value, String unused) {
                         if (!SettingsRepository.isValidBaseUrl(value)) {
-                            toast("地址不合法：必须以 http:// 或 https:// 开头");
+                            toast("地址不合法：必须以 http:// 或 https:// 开头（或使用内置央视频源 ysp://live）");
                             return;
                         }
                         saver.onSaved(value.trim());

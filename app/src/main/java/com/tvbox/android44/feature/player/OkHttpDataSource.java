@@ -179,8 +179,9 @@ public final class OkHttpDataSource extends BaseDataSource implements HttpDataSo
         int code = response.code();
         if (code < 200 || code > 299) {
             Map<String, List<String>> headers = toMapLower(response.headers().toMultimap());
+            String message = response.message();
             closeConnection();
-            throw new HttpDataSource.InvalidResponseCodeException(code, response.message(),
+            throw new HttpDataSource.InvalidResponseCodeException(code, message,
                     null, headers, dataSpec, com.google.android.exoplayer2.util.Util.EMPTY_BYTE_ARRAY);
         }
 

@@ -39,6 +39,7 @@ import com.tvbox.android44.data.local.LiveLinePreferences;
 import com.tvbox.android44.data.local.SettingsRepository;
 import com.tvbox.android44.data.remote.HttpClients;
 import com.tvbox.android44.data.remote.CancelScope;
+import com.tvbox.android44.data.remote.EpgStore;
 import com.tvbox.android44.domain.model.LiveChannel;
 import com.tvbox.android44.domain.model.LiveChannelGroup;
 import com.tvbox.android44.domain.model.LiveChannelLine;
@@ -93,6 +94,23 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
 
     private final List<LiveChannel> flatChannels = new ArrayList<LiveChannel>();
     private ChannelAdapter adapter;
+    private View epgColumn;
+    private TextView epgToggle;
+    private TextView epgStatus;
+    private RecyclerView epgList;
+    private EpgAdapter epgAdapter;
+    private boolean epgOpen;
+    /** 当前正在浏览的频道在 channelList adapter 里的位置（节目单跟随的频道）。
+     *  不能用 getFocusedChild()：打开节目单后焦点在 epgList，channelList 就没有 focused child 了。 */
+    private int epgChannelPos = RecyclerView.NO_POSITION;
+
+    private final Runnable epgRefresh = new Runnable() {
+        @Override
+        public void run() {
+            if (adapter != null) adapter.notifyDataSetChanged();
+            if (epgOpen) updateEpgPanelForFocusedChannel();
+        }
+    };
 
     private int channelIndex = -1;
     private int lineIndex = 0;
@@ -155,6 +173,18 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             focusPlayback();
         });
         channelList.setAdapter(adapter);
+        adapter.setOnChannelFocusListener(position -> {
+            epgChannelPos = position;
+            if (epgOpen) updateEpgPanelForFocusedChannel();
+        });
+        epgToggle = findViewById(R.id.live_epg_toggle);
+        epgColumn = findViewById(R.id.live_epg_column);
+        epgStatus = findViewById(R.id.live_epg_status);
+        epgList = findViewById(R.id.live_epg_list);
+        epgList.setLayoutManager(new LinearLayoutManager(this));
+        epgAdapter = new EpgAdapter();
+        epgList.setAdapter(epgAdapter);
+        epgToggle.setOnClickListener(view -> toggleEpgPanel());
         channelList.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> applyChannelFocus());
 
         judger = new BufferJudger(BufferJudger.Mode.LIVE, SystemClock::elapsedRealtime);
@@ -200,6 +230,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     }
 
     private void scheduleCustomRefresh(String source) {
+        if (YangshipinChannels.isYangshipinSource(source)) return;   // PoC: built-in Yangshipin list
         if (!started || !TvBoxApp.get().settings().hasCustomIptvUrl()) return;
         handler.removeCallbacks(refreshCustomChannels);
         long delay = TvBoxApp.get().live().nextCustomRefreshDelay(source);
@@ -342,6 +373,7 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         LiveChannelGroup group = groups.get(index);
         int playingPosition = group.channels.indexOf(flatChannels.get(channelIndex));
         adapter.setChannels(group.channels, playingPosition);
+        epgChannelPos = RecyclerView.NO_POSITION;
         channelPosition = Math.max(0, playingPosition);
         channelList.scrollToPosition(channelPosition);
     }
@@ -361,6 +393,22 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
     }
 
     private boolean dispatchPickerDirection(int key, boolean down) {
+        if (epgOpen && epgList.hasFocus()) {
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT && down) {
+                closeEpgPanel();
+                return true;
+            }
+            if (down && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN)) {
+                // RecyclerView has no focusable children here, so scroll it ourselves.
+                int dy = (int) (70 * getResources().getDisplayMetrics().density);
+                epgList.scrollBy(0, key == KeyEvent.KEYCODE_DPAD_UP ? -dy : dy);
+                return true;
+            }
+            if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
+                return true;   // no catchup in this PoC
+            }
+            return false;
+        }
         switch (key) {
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (down && !groupRows.hasFocus()) {
@@ -371,7 +419,13 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 }
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (down && !channelList.hasFocus()) focusChannel();
+                if (down) {
+                    if (channelList.hasFocus() || focusedChannelPosition() != RecyclerView.NO_POSITION) {
+                        if (!epgOpen) openEpgPanel();
+                    } else if (!epgList.hasFocus()) {
+                        focusChannel();
+                    }
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
@@ -475,6 +529,141 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
                 + (lineIndex + 1) + "/" + channel.lines.size()
                 + (channel.lines.size() > 1 ? "（上/下键换线）" : ""));
         if (started) handler.sendEmptyMessage(MSG_POSITION_POLL);
+        if (YangshipinChannels.isYangshipinSource(channelSource)) {
+            EpgStore.ensureLoaded(getApplicationContext(), epgRefresh);
+        }
+    }
+
+    // ===== 节目单（EPG）面板：频道列表右侧可展开的完整节目单 =====
+
+    private void toggleEpgPanel() {
+        if (epgOpen) closeEpgPanel(); else openEpgPanel();
+    }
+
+    private void openEpgPanel() {
+        if (!YangshipinChannels.isYangshipinSource(channelSource)) return;
+        epgOpen = true;
+        epgColumn.setVisibility(View.VISIBLE);
+        epgToggle.setText("节\n目\n单\n‹");
+        setChannelPanelWeight(2.55f);
+        EpgStore.ensureLoaded(getApplicationContext(), epgRefresh);
+        updateEpgPanelForFocusedChannel();
+        epgList.requestFocus();
+    }
+
+    private void closeEpgPanel() {
+        closeEpgPanel(true);
+    }
+
+    private void closeEpgPanel(boolean refocusChannel) {
+        if (!epgOpen) return;
+        epgOpen = false;
+        epgColumn.setVisibility(View.GONE);
+        epgToggle.setText("节\n目\n单\n›");
+        setChannelPanelWeight(1.0f);
+        if (refocusChannel) focusChannel();
+    }
+
+    private void setChannelPanelWeight(float weight) {
+        ViewGroup.LayoutParams lp = channelPanel.getLayoutParams();
+        if (lp instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) lp).weight = weight;
+            channelPanel.setLayoutParams(lp);
+        }
+    }
+
+    /** 刷新节目单面板：跟随频道列表里当前选中的频道；不支持 EPG 的显示「暂不支持」。 */
+    private void updateEpgPanelForFocusedChannel() {
+        if (!epgOpen || epgAdapter == null) return;
+        int pos = focusedChannelPosition();
+        if (pos != RecyclerView.NO_POSITION) {
+            epgChannelPos = pos;
+        } else if (epgChannelPos != RecyclerView.NO_POSITION) {
+            pos = epgChannelPos;
+        } else {
+            pos = adapter.getPlayingPosition();
+        }
+        LiveChannel ch = pos < 0 || pos >= adapter.getItemCount() ? null : adapter.channelAt(pos);
+        if (ch == null) {
+            epgStatus.setText("节目单：暂不支持");
+            epgAdapter.setItems(null);
+            return;
+        }
+        String name = ch.name;
+        if (!EpgStore.isLoaded()) {
+            epgStatus.setText("正在加载节目单…");
+            epgAdapter.setItems(null);
+            EpgStore.ensureLoaded(getApplicationContext(), epgRefresh);
+            return;
+        }
+        if (!EpgStore.hasChannel(name)) {
+            epgStatus.setText(name + " · 节目单：暂不支持");
+            epgAdapter.setItems(null);
+            return;
+        }
+        epgStatus.setText(name + " · 节目单");
+        epgAdapter.setItems(EpgStore.programmesToday(name));
+        int cur = epgAdapter.currentIndex();
+        if (cur >= 0) epgList.scrollToPosition(cur);
+    }
+
+    static final class EpgAdapter extends RecyclerView.Adapter<EpgAdapter.Holder> {
+        private final List<EpgStore.Programme> items = new ArrayList<EpgStore.Programme>();
+        private int currentIndex = -1;
+
+        void setItems(List<EpgStore.Programme> list) {
+            items.clear();
+            if (list != null) items.addAll(list);
+            long now = System.currentTimeMillis();
+            currentIndex = -1;
+            for (int i = 0; i < items.size(); i++) {
+                EpgStore.Programme p = items.get(i);
+                if (p.start <= now && now < p.stop) {
+                    currentIndex = i;
+                    break;
+                }
+            }
+            notifyDataSetChanged();
+        }
+
+        int currentIndex() {
+            return currentIndex;
+        }
+
+        @NonNull
+        @Override
+        public Holder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
+            View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_epg_program, parent, false);
+            return new Holder(v);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull Holder holder, int position) {
+            EpgStore.Programme p = items.get(position);
+            holder.time.setText(fmtHm(p.start) + "–" + fmtHm(p.stop));
+            holder.title.setText(p.title);
+            holder.itemView.setSelected(position == currentIndex);
+        }
+
+        @Override
+        public int getItemCount() {
+            return items.size();
+        }
+
+        static final class Holder extends RecyclerView.ViewHolder {
+            final TextView time;
+            final TextView title;
+
+            Holder(View v) {
+                super(v);
+                time = v.findViewById(R.id.epg_program_time);
+                title = v.findViewById(R.id.epg_program_title);
+            }
+        }
+    }
+
+    private static String fmtHm(long ms) {
+        return new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(new java.util.Date(ms));
     }
 
     protected ExoPlayer createPlayer() {
@@ -573,8 +762,12 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             digits.setLength(0);
             digitView.setVisibility(View.GONE);
             hint.setVisibility(View.GONE);
+            boolean epgAvailable = YangshipinChannels.isYangshipinSource(channelSource);
+            epgToggle.setVisibility(epgAvailable ? View.VISIBLE : View.GONE);
+            if (!epgAvailable) closeEpgPanel(false);
             showCurrentGroup();
         } else {
+            closeEpgPanel(false);
             pendingChannelFocus = RecyclerView.NO_POSITION;
             focusPlayback();
         }
@@ -870,6 +1063,19 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
         private final List<LiveChannel> channels = new ArrayList<LiveChannel>();
         private final OnChannelPick pick;
         private int playingPosition = RecyclerView.NO_POSITION;
+        private OnChannelFocus focusListener;
+
+        interface OnChannelFocus {
+            void onChannelFocused(int position);
+        }
+
+        void setOnChannelFocusListener(OnChannelFocus listener) {
+            focusListener = listener;
+        }
+
+        int getPlayingPosition() {
+            return playingPosition;
+        }
 
         ChannelAdapter(OnChannelPick pick) {
             this.pick = pick;
@@ -897,6 +1103,12 @@ public class LiveTvActivity extends BaseActivity implements Player.Listener {
             holder.row.setOnClickListener(view -> {
                 int index = holder.getAdapterPosition();
                 if (index != RecyclerView.NO_POSITION) pick.onChannelPicked(index);
+            });
+            holder.row.setOnFocusChangeListener((view, hasFocus) -> {
+                if (hasFocus && focusListener != null) {
+                    int pos = holder.getAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) focusListener.onChannelFocused(pos);
+                }
             });
         }
 

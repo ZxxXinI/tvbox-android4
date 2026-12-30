@@ -29,3 +29,7 @@
 
 # ZXing
 -keep class com.google.zxing.** { *; }
+
+# Yangshipin PoC: JNI bridge classes are bound to native symbols (Java_com_bu_cc_tv_<Class>_<method>)
+-keep class com.bu.cc.tv.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
