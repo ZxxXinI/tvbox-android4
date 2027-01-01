@@ -189,7 +189,7 @@
     <string name="player_fallback_hint">原播放线路可能已更新，正在尝试上次地址</string>
     <string name="player_resume_hint">从上次进度 %1$s 继续</string>
     <string name="player_slow_hint">当前线路卡顿，可按换线按钮手动切换</string>
-    <string name="player_no_matching_line">当前集没有其他可用线路，请重试或返回详情换线</string>
+    <string name="player_no_matching_line">当前集没有其他可用线路，可重试或在播放设置中手动换线</string>
     <string name="player_line_episode_unmatched">已换到 %1$s，未找到同一集，%2$s 从头播放</string>
     <string name="player_first_episode">已经是第一集</string>
     <string name="player_last_episode">已经是最后一集</string>

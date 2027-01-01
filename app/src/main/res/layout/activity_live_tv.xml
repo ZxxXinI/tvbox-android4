@@ -44,8 +44,6 @@
         android:maxLines="3"
         android:visibility="gone" />
 
-    
-
     <TextView
         android:id="@+id/live_digit"
         android:layout_width="wrap_content"
@@ -97,7 +95,7 @@
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1"
-            android:background="#80121212"
+            android:background="@color/screen_bg"
             android:clickable="true"
             android:focusable="false"
             android:orientation="vertical"
@@ -129,7 +127,6 @@
                 android:orientation="horizontal">
 
                 <ScrollView
-                    android:id="@+id/live_group_scroll"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="4"
@@ -158,51 +155,6 @@
                     android:layout_weight="6"
                     android:focusable="false"
                     android:scrollbars="none" />
-
-                <TextView
-                    android:id="@+id/live_epg_toggle"
-                    android:layout_width="26dp"
-                    android:layout_height="120dp"
-                    android:layout_gravity="center_vertical"
-                    android:gravity="center"
-                    android:background="@drawable/bg_live_channel_row"
-                    android:clickable="true"
-                    android:focusable="true"
-                    android:text="节\n目\n单\n›"
-                    android:textSize="13sp"
-                    android:textColor="@color/text_primary"
-                    android:visibility="gone" />
-
-                <LinearLayout
-                    android:id="@+id/live_epg_column"
-                    android:layout_width="0dp"
-                    android:layout_height="match_parent"
-                    android:layout_weight="5.3"
-                    android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/live_epg_status"
-                        style="@style/Widget.Tv.Metadata"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:paddingLeft="8dp"
-                        android:paddingTop="4dp"
-                        android:paddingRight="8dp"
-                        android:paddingBottom="6dp"
-                        android:maxLines="2"
-                        android:text="正在加载节目单" />
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/live_epg_list"
-                        android:layout_width="match_parent"
-                        android:layout_height="0dp"
-                        android:layout_weight="1"
-                        android:focusable="true"
-                        android:focusableInTouchMode="true"
-                        android:descendantFocusability="blocksDescendants"
-                        android:scrollbars="none" />
-                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

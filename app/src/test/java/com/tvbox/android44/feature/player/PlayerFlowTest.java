@@ -374,16 +374,92 @@ public class PlayerFlowTest {
         player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
         assertTrue(player.findViewById(R.id.player_error_retry).hasFocus());
         press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(player.findViewById(R.id.player_error_settings).hasFocus());
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
         assertTrue(player.findViewById(R.id.player_error_back).hasFocus());
         press(player, KeyEvent.KEYCODE_DPAD_DOWN);
         assertTrue(player.findViewById(R.id.player_error_back).hasFocus());
+        press(player, KeyEvent.KEYCODE_DPAD_LEFT);
         press(player, KeyEvent.KEYCODE_DPAD_LEFT);
         press(player, KeyEvent.KEYCODE_DPAD_CENTER);
         assertEquals(2, player.players.size()); assertTrue(player.current().playWhenReady);
         assertEquals(View.GONE, player.findViewById(R.id.player_error).getVisibility());
         player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
-        press(player, KeyEvent.KEYCODE_DPAD_RIGHT); press(player, KeyEvent.KEYCODE_ENTER);
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        press(player, KeyEvent.KEYCODE_ENTER);
         assertTrue(player.isFinishing());
+    }
+
+    @Test @Config(sdk = {16, 19, 23, 28})
+    public void exhaustedLineSettingsTakeRemoteFocusAndCanSwitchWithoutRetry() throws Exception {
+        TestPlayerActivity player = player();
+        Movie movie = ReflectionHelpers.getField(player, "movie");
+        movie.playSources.get(1).episodes.set(0, new PlayEpisode(0, "Special", "https://example.com/special.mp4"));
+        player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
+        TextView errorText = player.findViewById(R.id.player_error_text);
+        assertEquals(player.getString(R.string.player_no_matching_line), errorText.getText().toString());
+        assertTrue(player.findViewById(R.id.player_error_retry).hasFocus());
+        assertEquals(View.GONE, player.findViewById(R.id.player_controller).getVisibility());
+        press(player, KeyEvent.KEYCODE_DPAD_RIGHT);
+        assertTrue(player.findViewById(R.id.player_error_settings).hasFocus());
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+
+        PlayerOptionsDialog dialog = ReflectionHelpers.getField(player, "optionsDialog");
+        assertNotNull(dialog);
+        assertTrue(dialog.isShowing());
+        android.widget.ListView options = dialog.findViewById(android.R.id.list);
+        assertTrue(options.hasFocus());
+        assertFalse(player.findViewById(R.id.player_error_settings).hasFocus());
+        press(player, KeyEvent.KEYCODE_3);
+        assertEquals(1, player.players.size());
+        press(player, KeyEvent.KEYCODE_BACK);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(dialog.isShowing());
+        assertFalse(player.isFinishing());
+        assertTrue(player.findViewById(R.id.player_error_settings).hasFocus());
+
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        PlayerOptionsDialog reopened = ReflectionHelpers.getField(player, "optionsDialog");
+        assertNotNull(reopened);
+        options = reopened.findViewById(android.R.id.list);
+        int lineRow = findLineRow(player, options);
+        layoutOptions(reopened);
+        assertEquals(0, options.getSelectedItemPosition());
+        for (int i = 0; i < lineRow; i++) press(player, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertEquals(lineRow, options.getSelectedItemPosition());
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        layoutOptions(reopened);
+        assertEquals(2, options.getCount());
+        assertEquals(0, options.getSelectedItemPosition());
+        press(player, KeyEvent.KEYCODE_DPAD_DOWN);
+        assertEquals(1, options.getSelectedItemPosition());
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(2, player.players.size());
+        assertTrue(line(player).endsWith("lineB"));
+        assertEquals(View.GONE, player.findViewById(R.id.player_error).getVisibility());
+        assertTrue(player.findViewById(R.id.player_settings).hasFocus());
+    }
+
+    @Test @Config(sdk = {16, 28})
+    public void errorArrivingWhileOptionsAreOpenDoesNotStealFocus() throws Exception {
+        app.settings().setAutoLineSwitch(false);
+        TestPlayerActivity player = player();
+        player.findViewById(R.id.player_settings).requestFocus();
+        press(player, KeyEvent.KEYCODE_DPAD_CENTER);
+        PlayerOptionsDialog dialog = ReflectionHelpers.getField(player, "optionsDialog");
+        assertNotNull(dialog);
+        android.widget.ListView options = dialog.findViewById(android.R.id.list);
+        assertTrue(options.hasFocus());
+        player.onPlayerError(new PlaybackException("HTTP", null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS));
+        assertEquals(View.VISIBLE, player.findViewById(R.id.player_error).getVisibility());
+        assertFalse(player.findViewById(R.id.player_error_retry).hasFocus());
+        assertTrue(options.hasFocus());
+        press(player, KeyEvent.KEYCODE_BACK);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(player.isFinishing());
+        assertTrue(player.findViewById(R.id.player_error_retry).hasFocus());
     }
 
     @Test @Config(sdk = {16, 19, 23, 28})
@@ -428,15 +504,28 @@ public class PlayerFlowTest {
         PlayerOptionsDialog dialog = (PlayerOptionsDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertTrue(dialog.isShowing());
         android.widget.ListView options = dialog.findViewById(android.R.id.list);
+        int lineRow = findLineRow(player, options);
+        assertTrue(options.performItemClick(null, lineRow, lineRow));
+        assertTrue(options.performItemClick(null, index, index));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private int findLineRow(TestPlayerActivity player, android.widget.ListView options) {
         int lineRow = -1;
         for (int row = 0; row < options.getCount(); row++) {
             PlayerOptionsDialog.Option entry = (PlayerOptionsDialog.Option) options.getItemAtPosition(row);
             if (player.getText(R.string.player_lines).equals(entry.label)) lineRow = row;
         }
         assertTrue("The line menu must remain available", lineRow >= 0);
-        assertTrue(options.performItemClick(null, lineRow, lineRow));
-        assertTrue(options.performItemClick(null, index, index));
+        return lineRow;
+    }
+
+    private void layoutOptions(PlayerOptionsDialog dialog) {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        View decor = dialog.getWindow().getDecorView();
+        decor.measure(View.MeasureSpec.makeMeasureSpec(300, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY));
+        decor.layout(0, 0, 300, 480);
     }
 
     @Test public void changingLineWhilePausedKeepsTheMatchedEpisodeAndPosition() throws Exception {

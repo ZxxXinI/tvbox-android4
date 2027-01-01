@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -63,6 +64,7 @@ public final class PlayerOptionsDialog extends Dialog {
 
         list = new ListView(context);
         list.setId(android.R.id.list);
+        list.setFocusableInTouchMode(true);
         list.setSelector(R.drawable.bg_picker_focus);
         list.setItemsCanFocus(false);
         list.setDivider(new ColorDrawable(0x35687970));
@@ -87,6 +89,17 @@ public final class PlayerOptionsDialog extends Dialog {
                     ViewGroup.LayoutParams.MATCH_PARENT);
         }
         list.requestFocus();
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !list.hasFocus()) list.requestFocus();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
+        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onBackPressed();
+        return true;
     }
 
     @Override public void onBackPressed() {

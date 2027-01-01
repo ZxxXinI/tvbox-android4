@@ -129,26 +129,48 @@
             android:textColor="@color/error"
             android:textSize="17sp" />
 
-        <LinearLayout
-            android:layout_width="wrap_content"
+        <HorizontalScrollView
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:orientation="horizontal">
+            android:fillViewport="true"
+            android:focusable="false"
+            android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/player_error_retry"
-                style="@style/Widget.Tv.NavButton"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginRight="14dp"
-                android:text="@string/retry_current" />
+                android:baselineAligned="false"
+                android:gravity="center"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/player_error_back"
-                style="@style/Widget.Tv.NavButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/back_detail" />
-        </LinearLayout>
+                <TextView
+                    android:id="@+id/player_error_retry"
+                    style="@style/Widget.Tv.NavButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="14dp"
+                    android:focusableInTouchMode="true"
+                    android:text="@string/retry_current" />
+
+                <TextView
+                    android:id="@+id/player_error_settings"
+                    style="@style/Widget.Tv.NavButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginRight="14dp"
+                    android:focusableInTouchMode="true"
+                    android:text="@string/player_settings_title"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/player_error_back"
+                    style="@style/Widget.Tv.NavButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:focusableInTouchMode="true"
+                    android:text="@string/back_detail" />
+            </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 </FrameLayout>

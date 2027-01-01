@@ -9,6 +9,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -147,7 +148,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
     private int introSeconds;
     private ProgressBar buffering;
     private TextView hint;
-    private View errorOverlay;
+    private ViewGroup errorOverlay;
     private TextView errorText;
 
     private String apiId;
@@ -271,7 +272,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
 
             @Override
             public void onOpenSettings() {
-                openPlaybackOptions();
+                openPlaybackOptions(false);
             }
 
             @Override
@@ -288,6 +289,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
         new PlayerGestureHelper(this, new PlayerGestureHelper.Callback() {
             @Override
             public void onSingleTap() {
+                if (errorOverlay.getVisibility() == View.VISIBLE) return;
                 if (controller.isShown()) {
                     controller.hide();
                 } else {
@@ -387,6 +389,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
             @Override
             public void onClick(View v) { retryPlayback(); }
         });
+        findViewById(R.id.player_error_settings).setOnClickListener(v -> openPlaybackOptions(true));
         findViewById(R.id.player_error_back).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -667,6 +670,7 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
             return;
         }
         if (stopped) return;
+        errorOverlay.setVisibility(View.GONE);
         outroSkipIssued = false;
         TvBoxApp.get().settings().migrateIntroSkip(apiId, movieId, movie.name, skipYear());
         introSeconds = skipSeconds(false);
@@ -978,14 +982,29 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
         playerView.setResizeMode(RESIZE_MODES[mode]);
     }
 
-    private void openPlaybackOptions() {
-        if (movie == null || currentSource == null || optionsDialog != null) return;
+    private boolean hasPlaybackOptions() {
+        return movie != null && currentSource != null && currentEpisode != null;
+    }
+
+    private void openPlaybackOptions(boolean fromError) {
+        if (!hasPlaybackOptions() || optionsDialog != null) return;
         PlayerOptionsDialog dialog = new PlayerOptionsDialog(this);
         optionsDialog = dialog;
+        int errorFocusMode = errorOverlay.getDescendantFocusability();
+        errorOverlay.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        View errorFocus = errorOverlay.findFocus();
+        if (errorFocus != null) errorFocus.clearFocus();
         dialog.setOnDismissListener(ignored -> {
             if (optionsDialog != dialog) return;
             optionsDialog = null;
-            if (!stopped && !isFinishing() && errorOverlay.getVisibility() != View.VISIBLE) {
+            errorOverlay.setDescendantFocusability(errorFocusMode);
+            if (stopped || isFinishing() || isActivityDestroyed()) return;
+            if (errorOverlay.getVisibility() == View.VISIBLE) {
+                View settings = findViewById(R.id.player_error_settings);
+                if (!fromError || settings.getVisibility() != View.VISIBLE || !settings.requestFocus()) {
+                    findViewById(R.id.player_error_retry).requestFocus();
+                }
+            } else {
                 controller.show();
                 controller.focusSettings();
             }
@@ -1214,6 +1233,12 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (controller == null || !isPlayerRemoteKey(code)) return super.dispatchKeyEvent(event);
+        if (optionsDialog != null && optionsDialog.isShowing()) {
+            // Normally the dialog window receives the event directly. Never act on the
+            // underlying player or error actions if a remote event reaches this window.
+            optionsDialog.dispatchKeyEvent(event);
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) finish();
             return true;
@@ -1223,12 +1248,20 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
         if (event.getRepeatCount() > 0 && !isDirectionKey(code)) return true;
         if (errorOverlay.getVisibility() == View.VISIBLE) {
             View retry = findViewById(R.id.player_error_retry);
+            View settings = findViewById(R.id.player_error_settings);
             View back = findViewById(R.id.player_error_back);
             View focused = errorOverlay.findFocus();
-            if (focused != retry && focused != back) { retry.requestFocus(); focused = retry; }
+            boolean canOpenSettings = settings.getVisibility() == View.VISIBLE;
+            if (focused != retry && focused != back && (focused != settings || !canOpenSettings)) {
+                retry.requestFocus();
+                focused = retry;
+            }
             if (isConfirmKey(code)) focused.performClick();
-            else if (code == KeyEvent.KEYCODE_DPAD_LEFT) retry.requestFocus();
-            else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) back.requestFocus();
+            else if (code == KeyEvent.KEYCODE_DPAD_LEFT) {
+                (focused == back && canOpenSettings ? settings : retry).requestFocus();
+            } else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                (focused == retry && canOpenSettings ? settings : back).requestFocus();
+            }
             return true;
         }
         switch (code) {
@@ -1530,9 +1563,10 @@ public class PlayerActivity extends BaseActivity implements Player.Listener {
     private void showError(String text) {
         buffering.setVisibility(View.GONE);
         errorText.setText(text);
+        findViewById(R.id.player_error_settings).setVisibility(hasPlaybackOptions() ? View.VISIBLE : View.GONE);
         errorOverlay.setVisibility(View.VISIBLE);
-        renderPlaybackOverlays();
-        findViewById(R.id.player_error_retry).requestFocus();
+        controller.hide();
+        if (optionsDialog == null) findViewById(R.id.player_error_retry).requestFocus();
     }
 
     // ===== 生命周期 =====

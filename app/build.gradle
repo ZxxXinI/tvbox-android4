@@ -25,8 +25,8 @@ android {
         applicationId "com.tvbox.android44"
         minSdk 16          // Android 4.1 / API 16 compatibility baseline
         targetSdk 28       // 侧载版基线
-        versionCode injectedProp('TVBOX_VERSION_CODE', '15').toInteger()
-        versionName injectedProp('TVBOX_VERSION_NAME', '0.0.15')
+        versionCode injectedProp('TVBOX_VERSION_CODE', '16').toInteger()
+        versionName injectedProp('TVBOX_VERSION_NAME', '0.0.16')
         multiDexEnabled true
         vectorDrawables.useSupportLibrary = true
 
@@ -35,9 +35,8 @@ android {
         buildConfigField "String", "OTA_FALLBACK_MANIFEST_URL", groovy.json.JsonOutput.toJson(
                 otaManifest == defaultOtaManifest ? 'https://gitee.com/zhen-xin/tvbox-android4/raw/main/update.json' : '')
         buildConfigField "boolean", "SOURCE_CATALOG_SYNC", injectedProp('TVBOX_SOURCE_CATALOG_SYNC', 'true').toBoolean().toString()
-        // Default live source: built-in Yangshipin (in-APK native signer + CMG decrypt). Old HTTP IPTV feeds remain available as custom subscriptions.
-        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'ysp://live'))
-        buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('')
+        buildConfigField "String", "IPTV_SOURCE_URL", groovy.json.JsonOutput.toJson(injectedProp('TVBOX_IPTV_SOURCE_URL', 'http://120.46.147.127/tvbox/result.txt'))
+        buildConfigField "String", "IPTV_FALLBACK_URL", groovy.json.JsonOutput.toJson('http://20.205.10.127:8787/tvbox/result.txt')
     }
 
     compileOptions {
@@ -113,10 +112,6 @@ android {
         exclude 'META-INF/DEPENDENCIES'
         exclude 'META-INF/NOTICE'
         exclude 'META-INF/LICENSE'
-        jniLibs {
-            // yangshipin.so must be extracted (legacy packaging) so System.loadLibrary can dlopen it
-            useLegacyPackaging true
-        }
     }
 }
 
