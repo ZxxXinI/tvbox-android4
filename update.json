@@ -1,14 +1,14 @@
 ﻿{
-  "versionCode": 15,
-  "versionName": "0.0.15",
-  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.15/app-release.apk",
-  "apkSha256": "804f1614f2f7f27521496f7470dbea0387a21495ba3c3016efb05c98c274d6fc",
-  "apkSize": 3207453,
+  "versionCode": 16,
+  "versionName": "0.0.16",
+  "apkUrl": "https://gh-proxy.org/https://github.com/ZxxXinI/tvbox-android4/releases/download/v0.0.16/app-release.apk",
+  "apkSha256": "82753a6e8270d56d9b9c9787ab55b9b36088a29e5a37cbcf9ef4e41c4c8b845f",
+  "apkSize": 3208051,
   "force": false,
   "changelog": [
-    "设置改为实际字号，默认 16sp，用加减按钮每次调整 1sp。",
-    "点播、电视、直播、搜索和历史等页面跟随应用字号，改善大字布局。",
-    "修复 OTA 没有安装器的问题；旧版若仍报错，请保存 APK 或下载新版覆盖安装。"
+    "点播报错时可用遥控器直接进入播放设置并手动换线，弹窗不再被错误提示抢走焦点。",
+    "点播控制栏收起时，遥控器左右键直接快退或快进 10 秒。",
+    "修复电视搜索键盘首排按钮在大字号下错位的问题。"
   ],
-  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.15/app-release.apk"
+  "apkFallbackUrl": "https://gitee.com/zhen-xin/tvbox-android4/releases/download/v0.0.16/app-release.apk"
 }
